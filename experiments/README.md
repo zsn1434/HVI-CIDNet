@@ -4,6 +4,8 @@
 
 AP–AS 的参数、训练和消融设置见[多指标融合指南](README-ap-as.md)。
 
+使用现有权重比较主干、粗校正和最终输出，见 [AF-wide 观测实验 README](README-observe-af.md)。
+
 AE–AI 的七个入口和参数表见[训练与消融指南](README-ae-ai.md)。
 
 AA–AD 的训练入口、来源论文、模型参数、消融和 AD 权重导出见[独立方案指南](README-aa-ad.md)。

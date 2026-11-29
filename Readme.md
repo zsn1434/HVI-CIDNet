@@ -44,6 +44,8 @@ Previous Version: [You Only Need One Color Space: An Efficient Network for Low-l
 
 **AP–AS 多指标融合**提供 AP、AQ、AR 和联合版四个训练入口。[中文训练与消融指南](experiments/README-ap-as.md)
 
+使用现有权重比较主干、粗校正和最终输出，见 [AF-wide 观测实验 README](experiments/README-observe-af.md)。
+
 **AE–AI 五组实验**包含七个训练入口，涵盖相位下采样、双尺度残差校正、跨分支检索、互补遮挡和连续逻辑交互。[训练与消融指南](experiments/README-ae-ai.md)
 
 **AA–AD 四组独立实验**分别测试整图曝光指导、各向异性高斯上采样、双边网格色度变换和跨尺度自监督。[中文训练、评测和消融指南](experiments/README-aa-ad.md)

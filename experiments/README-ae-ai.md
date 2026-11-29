@@ -14,6 +14,8 @@
 
 这些是针对 HVI 的机制迁移。AE 借鉴三维相位聚合，AF 借鉴超分中的残差校正，AG 借鉴屏下相机复原的行列检索，AH 借鉴多模态干预训练，AI 借鉴复原中的可微逻辑门。[CROWn](https://github.com/IMOP-lab/CROWn) · [FiDeSR](https://github.com/Ar0Kim/FiDeSR) · [UCMNet](https://github.com/kdhRick2222/UCMNet) · [ISFuse](https://arxiv.org/abs/2603.23272) · [LogicIR](https://github.com/jimmy9704/LogicIR)
 
+使用现有权重比较主干、粗校正和最终输出，见 [AF-wide 观测实验 README](README-observe-af.md)。
+
 ## 开始训练
 
 在仓库根目录、装有项目依赖的 Python 环境下运行。默认感知损失需要 VGG19 权重，最终 LPIPS 评测需要 lpips 和 AlexNet 权重。本项目云环境可用以下设置。
