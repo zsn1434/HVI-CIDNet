@@ -163,7 +163,8 @@ def save_checkpoint(state, path):
 
 
 def main(variant, model_class, backward, add_options=None, *, configure=None,
-         resume_keys=(), train_dataset=None, evaluation_predictor=None, init_variant=None):
+         resume_keys=(), train_dataset=None, evaluation_predictor=None, init_variant=None, prepare_train=None,
+         before_epoch=None):
     parser = argparse.ArgumentParser(description=f'HVI experiment {variant}')
     parser.add_argument('command', choices=['train', 'eval'])
     parser.add_argument('--train-dir', type=Path)
@@ -251,6 +252,8 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
         print(f'Initialized from {source_name}; {len(result.missing_keys)} new and '
               f'{len(result.unexpected_keys)} replaced tensors', flush=True)
         del source
+    if prepare_train and not args.resume:
+        prepare_train(model, args)
     objective = Objective(args.perceptual_weight).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-7)
@@ -277,6 +280,8 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
             json.dump({'variant': variant, **config}, stream, indent=2)
     for epoch in range(start + 1, args.epochs + 1):
         model.train()
+        if before_epoch:
+            before_epoch(model, args, epoch)
         random.seed(args.seed + epoch)
         torch.manual_seed(args.seed + epoch)
         sampler_rng = torch.Generator().manual_seed(args.seed + epoch)

@@ -46,7 +46,7 @@ class RGB_HVI(nn.Module):
         xyz = torch.cat([H, V, I],dim=1)
         return xyz
     
-    def PHVIT(self, img):
+    def PHVIT(self, img, *, gated=None, gated2=None):
         eps = 1e-8
         H,V,I = img[:,0,:,:],img[:,1,:,:],img[:,2,:,:]
         
@@ -66,7 +66,8 @@ class RGB_HVI(nn.Module):
         h = h%1
         s = torch.sqrt(H**2 + V**2 + eps)
         
-        if self.gated:
+        saturation_gate = self.gated if gated is None else gated
+        if saturation_gate:
             s = s * self.alpha_s
         
         s = torch.clamp(s,0,1)
@@ -117,6 +118,7 @@ class RGB_HVI(nn.Module):
         g = g.unsqueeze(1)
         b = b.unsqueeze(1)
         rgb = torch.cat([r, g, b], dim=1)
-        if self.gated2:
+        output_gate = self.gated2 if gated2 is None else gated2
+        if output_gate:
             rgb = rgb * self.alpha
         return rgb

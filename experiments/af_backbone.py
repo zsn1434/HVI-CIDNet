@@ -1,4 +1,4 @@
-"""Shared AF-wide encoder and decoder stages for the AT–AX experiments."""
+"""Shared encoder, decoder and training entry point for AF-wide backbone experiments."""
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -49,16 +49,21 @@ class AFBackbone(WideResidualCIDNet):
     def output_delta(self, hv, light):
         return torch.cat((self.HVD_block0(hv), self.ID_block0(light)), 1)
 
-    def decode(self, hvi, hv, light, half_skip, full_skip):
+    def proposal(self, hv, light, half_skip, full_skip):
         hv, light = self.up_to_half(hv, light, half_skip)
         hv, light = self.up_to_full(hv, light, full_skip)
-        residual = self.refine_residual(hvi, self.output_delta(hv, light))
+        return self.output_delta(hv, light)
+
+    def decode(self, hvi, hv, light, half_skip, full_skip):
+        residual = self.refine_residual(hvi, self.proposal(hv, light, half_skip, full_skip))
         return self.trans.PHVIT(hvi + residual)
 
     def enhance(self, hvi, stem, auxiliary=None, *, context=None):
         return self.decode(*self.encode_stages(hvi, stem))
 
 
-def run(variant, model, options, configure, keys, *, backward=standard_backward, dataset=None):
+def run(variant, model, options, configure, keys, *, backward=standard_backward, dataset=None,
+        prepare_train=None, before_epoch=None):
     main(variant, model, backward, options, configure=configure, resume_keys=keys,
-         train_dataset=dataset, init_variant=('af_wide', WideResidualCIDNet))
+         train_dataset=dataset, prepare_train=prepare_train, before_epoch=before_epoch,
+         init_variant=('af_wide', WideResidualCIDNet))

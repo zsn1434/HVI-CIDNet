@@ -14,12 +14,12 @@ def thumbnail(image):
     return F.interpolate(image, size=(64, 64), mode='bilinear', align_corners=False, antialias=True)
 
 
-class ExposurePairs(Pairs):
+class ContextCrops(Pairs):
     def __init__(self, args):
         # Load paired full frames before selecting a training window.
         super().__init__(args.train_dir)
         self.window = args.crop
-        self.local = args.context_mode == 'crop'
+        self.local = getattr(args, 'context_mode', 'aligned') == 'crop'
 
     def __getitem__(self, index):
         low, target = super().__getitem__(index)
@@ -40,8 +40,16 @@ class ExposurePairs(Pairs):
         if self.local:
             low, target = low_crop, gt_crop
             box = (0., 0., 1., 1.)
+        return self.pack(low_crop, gt_crop, low, target, low.new_tensor(box))
+
+    def pack(self, low_crop, gt_crop, low, target, box):
+        return low_crop, thumbnail(low[None])[0], gt_crop
+
+
+class ExposurePairs(ContextCrops):
+    def pack(self, low_crop, gt_crop, low, target, box):
         stats = self.context_target(low, target)
-        return low_crop, thumbnail(low[None])[0], thumbnail(stats[None])[0], low.new_tensor(box), gt_crop
+        return low_crop, thumbnail(low[None])[0], thumbnail(stats[None])[0], box, gt_crop
 
     def context_target(self, low, target):
         return torch.cat((target.mean(0, keepdim=True), target.amax(0, keepdim=True)))

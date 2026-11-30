@@ -20,6 +20,8 @@ Previous Version: [You Only Need One Color Space: An Efficient Network for Low-l
 
 ## 中文指南 · 训练 HVI 基线与改进方案
 
+**AY、AZ、BA、BB 与 AY×AW** 分别提供亮度坐标、步幅选择、低光重投影、同图色度检索和组合对照。[训练、诊断与评测命令](experiments/README-ay-bb.md)
+
 **AT–AX 五个 AF-wide 主干方案**可独立训练和评测。[LOLv2-Real 训练命令、模型参数和消融设置](experiments/README-at-ax.md)
 
 这些实验比较不同改动对配对低光增强的影响。用同一训练器运行 `baseline` 和所选方案，在相同的 LOL 测试集上比较 PSNR、SSIM 和可选的 LPIPS。下表给出默认模型的参数量，实际指标需训练后测量。

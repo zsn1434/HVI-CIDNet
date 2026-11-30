@@ -36,7 +36,7 @@ class OrderedColorCIDNet(AFBackbone):
         color = self.transport(state[:, :2], state[:, 2:], light) + delta[:, :2]
         return torch.cat((color, light), 1)
 
-    def decode(self, hvi, hv, light, half_skip, full_skip):
+    def ordered_state(self, hvi, hv, light, half_skip, full_skip):
         guide = F.avg_pool2d(hvi, 2)
         hv, light = self.up_to_half(hv, light, half_skip)
         proposal = torch.cat((self.HVD_block0(hv), self.half_intensity(light)), 1)
@@ -52,7 +52,10 @@ class OrderedColorCIDNet(AFBackbone):
         hv = hv + self.full_color(torch.cat((moved_color, light_delta), 1))
         state = torch.cat((moved_color + self.HVD_block0(hv), new_light), 1)
         fine_delta = self.fine(torch.cat((hvi, state - hvi), 1))
-        return self.trans.PHVIT(self.update(state, fine_delta))
+        return self.update(state, fine_delta)
+
+    def decode(self, hvi, hv, light, half_skip, full_skip):
+        return self.trans.PHVIT(self.ordered_state(hvi, hv, light, half_skip, full_skip))
 
 
 def options(parser):

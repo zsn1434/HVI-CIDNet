@@ -36,10 +36,14 @@ class ResidualCIDNet(CIDNet):
         self.fine = correction(16, 8, 1)
         self.use_input = True
 
-    def refine_residual(self, hvi, residual):
+    def coarse_residual(self, hvi, residual):
         guide = hvi if self.use_input else torch.zeros_like(hvi)
         coarse = self.coarse(F.avg_pool2d(torch.cat((guide, residual), 1), 2))
-        updated = residual + F.interpolate(coarse, size=hvi.shape[-2:], mode='bilinear', align_corners=False)
+        return residual + F.interpolate(coarse, size=hvi.shape[-2:], mode='bilinear', align_corners=False)
+
+    def refine_residual(self, hvi, residual):
+        guide = hvi if self.use_input else torch.zeros_like(hvi)
+        updated = self.coarse_residual(hvi, residual)
         return updated + self.fine(torch.cat((guide, updated), 1))
 
 
