@@ -40,8 +40,11 @@ class ExposurePairs(Pairs):
         if self.local:
             low, target = low_crop, gt_crop
             box = (0., 0., 1., 1.)
-        stats = torch.cat((target.mean(0, keepdim=True), target.amax(0, keepdim=True)))
+        stats = self.context_target(low, target)
         return low_crop, thumbnail(low[None])[0], thumbnail(stats[None])[0], low.new_tensor(box), gt_crop
+
+    def context_target(self, low, target):
+        return torch.cat((target.mean(0, keepdim=True), target.amax(0, keepdim=True)))
 
 
 def sample_exposure(exposure, boxes, output_shape):

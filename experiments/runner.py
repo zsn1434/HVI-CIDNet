@@ -163,7 +163,7 @@ def save_checkpoint(state, path):
 
 
 def main(variant, model_class, backward, add_options=None, *, configure=None,
-         resume_keys=(), train_dataset=None, evaluation_predictor=None):
+         resume_keys=(), train_dataset=None, evaluation_predictor=None, init_variant=None):
     parser = argparse.ArgumentParser(description=f'HVI experiment {variant}')
     parser.add_argument('command', choices=['train', 'eval'])
     parser.add_argument('--train-dir', type=Path)
@@ -172,6 +172,10 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
     parser.add_argument('--checkpoint', type=Path, help='Experiment checkpoint for evaluation')
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--init', type=Path, help='Original CIDNet state_dict for warm start')
+    if init_variant:
+        source_name, source_class = init_variant
+        group.add_argument('--init-' + source_name.replace('_', '-'), dest='source_checkpoint',
+                           type=Path, help=f'Warm start matching weights from a {source_name} runner checkpoint')
     group.add_argument('--resume', action='store_true', help='Resume latest.pt from --out')
     parser.add_argument('--epochs', type=int, default=1000)
     parser.add_argument('--batch-size', type=int, default=8)
@@ -240,6 +244,13 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
         state = torch.load(args.init, map_location='cpu')
         CIDNet().load_state_dict(state, strict=True)
         model.load_state_dict(state, strict=False)
+    if init_variant and args.source_checkpoint:
+        source = source_class()
+        load_model(args.source_checkpoint, source, source_name)
+        result = model.load_state_dict(source.state_dict(), strict=False)
+        print(f'Initialized from {source_name}; {len(result.missing_keys)} new and '
+              f'{len(result.unexpected_keys)} replaced tensors', flush=True)
+        del source
     objective = Objective(args.perceptual_weight).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-7)

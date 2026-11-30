@@ -2,6 +2,8 @@
 
 从仓库根目录使用 `python -m experiments.<方案> train` 训练，使用同一模块的 `eval` 评测。每个方案文件都定义了自己的改动。公共训练器在 `experiments/runner.py`。基线沿用原 CIDNet 的解码连线。P 单独检验将 I_LCA5 输出接回主路径的作用。
 
+AT–AX 在 AF-wide 上分别改造逐尺度解码、区域交互、跳连、色度更新和整图曝光场。[训练、参数与消融指南](README-at-ax.md)
+
 AP–AS 的参数、训练和消融设置见[多指标融合指南](README-ap-as.md)。
 
 使用现有权重比较主干、粗校正和最终输出，见 [AF-wide 观测实验 README](README-observe-af.md)。

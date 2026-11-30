@@ -18,9 +18,11 @@ Previous Version: [You Only Need One Color Space: An Efficient Network for Low-l
 
 </div>
 
-## 中文指南 · 训练 HVI 基线与二十九个改进方案
+## 中文指南 · 训练 HVI 基线与改进方案
 
-这二十九组实验比较不同改动对配对低光增强的影响。用同一训练器运行 `baseline` 和所选方案，在相同的 LOL 测试集上比较 PSNR、SSIM 和可选的 LPIPS。下表给出默认模型的参数量，实际指标需训练后测量。
+**AT–AX 五个 AF-wide 主干方案**可独立训练和评测。[LOLv2-Real 训练命令、模型参数和消融设置](experiments/README-at-ax.md)
+
+这些实验比较不同改动对配对低光增强的影响。用同一训练器运行 `baseline` 和所选方案，在相同的 LOL 测试集上比较 PSNR、SSIM 和可选的 LPIPS。下表给出默认模型的参数量，实际指标需训练后测量。
 
 | 训练入口 | 相对原版 CIDNet 的改动 | 总参数 | 新增参数 |
 |---|---|---:|---:|
