@@ -25,7 +25,8 @@ train_real() {
   shift 2
   python -m "experiments.$model" train \
     --train-dir "$REAL/Train" --val-dir "$REAL/Val" --out "results/real/$run_dir" \
-    --eval-protocol lolv2-real --epochs 1500 --crop 256 --batch-size 8 \
+    --eval-protocol lolv2-real --epochs 1500 --crop 400 --batch-size 8 \
+    --l1-weight 0 --ssim-weight 0 --edge-weight 0 --hvi-weight 1 --perceptual-weight 0.01 \
     --lr 0.0001 --seed 42 --eval-every 10 "$@"
 }
 
@@ -36,7 +37,7 @@ train_real aw aw    # ④ 亮度引导色度更新
 train_real ax ax    # ⑤ 整图曝光场
 ```
 
-每条命令对应一次独立实验。对照为 `train_real af_wide af_wide`。默认使用 RGB 和 HVI 域的 L1、边缘、SSIM 和 VGG 感知损失；AX 另有曝光场辅助损失。训练损失沿用 AF-wide 的输出设置，Real 验证和测试统一用 `gated2`、内部增益 0.8，关闭 GT-Mean。LPIPS 可在最终评测时计算。
+每条命令对应一次独立实验。对照为 `train_real af_wide af_wide`。Real 的基础目标使用 RGB 和 HVI 域的 VGG 感知损失，两域的 L1、SSIM 和边缘权重均为 0。AX 另有曝光场辅助损失。Real 验证和测试统一用 `gated2`、内部增益 0.8，关闭 GT-Mean。LPIPS 可在最终评测时计算。
 
 ## 续训、热启动和测试
 
@@ -56,7 +57,7 @@ python -m "experiments.$MODEL" eval \
 
 `--init-af-wide` 接受 `experiments.af_wide` 训练器生成的 `best.pt` 或 `latest.pt`；加载前会严格验证来源及源模型权重，目标网络复用同名层，新层单独初始化。各版连线不同，热启动后的首个输出可能变化。原版 CIDNet 的纯 state_dict 使用 `--init`。这两个选项与 `--resume` 三选一。训练器保存 `latest.pt`、按 Val PSNR 选出的 `best.pt` 和逐轮 `metrics.jsonl`。消融模式保存在 checkpoint，独立评测时自动恢复；若输出目录用了自定义名称，相应修改测试命令中的路径。
 
-LOLv2-Syn 可以把数据路径换成 Synthetic，训练、评测均使用 `--eval-protocol plain`，并指定单独的输出目录。小规模 CPU 数据可用 `--device cpu --workers 0 --crop 32 --batch-size 1 --epochs 1` 检查流程。
+LOLv1 和 LOLv2-Syn 的裁剪、损失权重及启动命令见[当前 LOL 训练与评测配置](README.md#当前-lol-训练与评测配置)。小规模 CPU 数据可用 `--device cpu --workers 0 --crop 32 --batch-size 1 --epochs 1` 检查流程。
 
 ## 各方案改了什么，怎样做对照
 

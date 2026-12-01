@@ -6,7 +6,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from experiments.runner import Pairs, main
+from experiments.runner import Pairs, main, padded_input
 from net.CIDNet import CIDNet
 
 
@@ -25,18 +25,26 @@ class ContextCrops(Pairs):
         low, target = super().__getitem__(index)
         h, w = low.shape[-2:]
         size = self.window
-        if min(h, w) < size:
-            raise ValueError(f'{self.pairs[index][0]} smaller than --crop {size}')
-        x, y = random.randint(0, w - size), random.randint(0, h - size)
+        if size:
+            if min(h, w) < size:
+                raise ValueError(f'{self.pairs[index][0]} smaller than --crop {size}')
+            crop_h = crop_w = size
+            x, y = random.randint(0, w - size), random.randint(0, h - size)
+        else:
+            x = y = 0
+            crop_h, crop_w = h, w
         if random.random() < 0.5:
             low, target = low.flip(-1), target.flip(-1)
-            x = w - x - size
+            x = w - x - crop_w
         if random.random() < 0.5:
             low, target = low.flip(-2), target.flip(-2)
-            y = h - y - size
-        low_crop = low[:, y:y + size, x:x + size]
-        gt_crop = target[:, y:y + size, x:x + size]
-        box = (x / w, y / h, (x + size) / w, (y + size) / h)
+            y = h - y - crop_h
+        if not size:
+            low, target = padded_input(low), padded_input(target)
+            return self.pack(low, target, low, target, low.new_tensor((0., 0., 1., 1.)))
+        low_crop = low[:, y:y + crop_h, x:x + crop_w]
+        gt_crop = target[:, y:y + crop_h, x:x + crop_w]
+        box = (x / w, y / h, (x + crop_w) / w, (y + crop_h) / h)
         if self.local:
             low, target = low_crop, gt_crop
             box = (0., 0., 1., 1.)

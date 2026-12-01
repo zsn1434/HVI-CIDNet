@@ -18,7 +18,7 @@ from net.CIDNet import CIDNet
 
 class DenoisingPairs(Pairs):
     def __init__(self, args):
-        super().__init__(args.train_dir, args.crop)
+        super().__init__(args.train_dir, args.crop, full_image_training=args.crop == 0)
         if args.teacher_dir is None:
             if not args.identity_teacher:
                 raise ValueError("V requires --teacher-dir or --identity-teacher")

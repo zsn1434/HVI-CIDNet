@@ -26,7 +26,8 @@ train_real() {
   shift 2
   python -m "experiments.$model" train \
     --train-dir "$REAL/Train" --val-dir "$REAL/Val" --out "results/real/$tag" \
-    --eval-protocol lolv2-real --crop 256 --batch-size 8 --lr 0.0001 \
+    --eval-protocol lolv2-real --crop 400 --batch-size 8 --lr 0.0001 \
+    --l1-weight 0 --ssim-weight 0 --edge-weight 0 --hvi-weight 1 --perceptual-weight 0.01 \
     --epochs 1500 --eval-every 10 --seed 42 "$@"
 }
 ```
@@ -42,7 +43,7 @@ train_real bb bb
 train_real ay_aw ay_aw
 ```
 
-热启动可以给每个新的训练目录追加 `--init-af-wide "$AF"`。做横向比较时统一初始化、训练预算、划分和选模规则。Real 验证及测试使用 `gated2`、固定内部增益 0.8，关闭 GT-Mean。Syn 使用该数据集自己的权重和目录，并将训练、评测协议改为 `plain`；BA 的曲线也用对应的训练数据拟合。
+热启动可以给每个新的训练目录追加 `--init-af-wide "$AF"`。做横向比较时统一初始化、训练预算、划分和选模规则。Real 验证及测试使用 `gated2`、固定内部增益 0.8，关闭 GT-Mean。Real 的基础目标使用 RGB 和 HVI 域的 VGG 感知损失，L1、SSIM 和边缘权重均为 0。LOLv1 和 Syn 的裁剪、损失权重和协议见[当前 LOL 训练与评测配置](README.md#当前-lol-训练与评测配置)。BA 的曲线使用对应数据集的 Train 拟合。
 
 ## AY 与 AY×AW · 亮度如何定义、改变亮度后颜色如何更新
 

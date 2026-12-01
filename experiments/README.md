@@ -16,6 +16,44 @@ AA–AD 的训练入口、来源论文、模型参数、消融和 AD 权重导�
 
 W–Z 接续 C、P、R、M 的实验结果，提供四个独立训练入口及对应的验证协议。[W–Z 的改动、参数量、训练和消融](README-w-z.md)
 
+## 当前 LOL 训练与评测配置
+
+AT–AX、AY–BB、AY×AW 以及 AF-wide 对照按下表运行。L1、D、E 分别表示像素 L1、SSIM 损失和边缘损失。每个域分别计算 `L1 + D + E + P × VGG` 的加权结果，再按 `Loss_RGB + HVI_weight × Loss_HVI` 合并。Real 的 L1、D、E 在 **RGB 和 HVI 两个域都置零**，基础目标是两个域的 VGG 感知损失。各方案已有的额外监督仍按该方案配置执行。
+
+| 数据集 | 裁剪 | Batch size | L1 | D | E | HVI | P | 验证与测试 |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| LOLv1 | 256 × 256 | 8 | 1 | 0.5 | 50 | 1 | 0.01 | `lolv1` + `--gt-mean` |
+| LOLv2-Real | 400 × 400 | 8 | 0 | 0 | 0 | 1 | 0.01 | `lolv2-real`，内部 α=0.8，关闭 GT-Mean |
+| LOLv2-Syn | 整图（`--crop 0`） | 1 | 1 | 0.5 | 50 | 1 | 0.01 | `plain`，关闭 GT-Mean |
+
+从仓库根目录运行。将 `LOLV1`、`REAL`、`SYN` 指到自己的数据目录，并替换 `MODEL` 选择方案。每个 Train、Val、Test 路径内提供配对的 `Low/Normal` 或 `low/high`。LOLv1 可把最终评测路径指到原始 `eval15`。下列命令用不同的输出目录保存本轮权重。
+
+```bash
+MODEL=at
+LOLV1=./datasets/LOLv1
+REAL=./datasets/LOLv2/Real_captured
+SYN=./datasets/LOLv2/Synthetic
+
+python -m "experiments.$MODEL" train \
+  --train-dir "$LOLV1/Train" --val-dir "$LOLV1/Val" --out "results/lolv1_current/$MODEL" \
+  --crop 256 --batch-size 8 --l1-weight 1 --ssim-weight 0.5 --edge-weight 50 \
+  --hvi-weight 1 --perceptual-weight 0.01 --eval-protocol lolv1 --gt-mean
+
+python -m "experiments.$MODEL" train \
+  --train-dir "$REAL/Train" --val-dir "$REAL/Val" --out "results/real_current/$MODEL" \
+  --crop 400 --batch-size 8 --l1-weight 0 --ssim-weight 0 --edge-weight 0 \
+  --hvi-weight 1 --perceptual-weight 0.01 --eval-protocol lolv2-real
+
+python -m "experiments.$MODEL" train \
+  --train-dir "$SYN/Train" --val-dir "$SYN/Val" --out "results/syn_current/$MODEL" \
+  --crop 0 --batch-size 1 --l1-weight 1 --ssim-weight 0.5 --edge-weight 50 \
+  --hvi-weight 1 --perceptual-weight 0.01 --eval-protocol plain
+```
+
+整图训练保留所有像素。必要时对配对图右侧、底部作反射填充，令尺寸为 8 的倍数。Real 的 `0.8` 是 `lolv2-real` 协议的评测增益。给 `eval` 传上表的协议和对应的 GT-Mean 设置即可。BA 先用对应数据的 Train 拟合曲线，AZ 的多阶段训练等专用选项见各方案指南。[AT–AX](README-at-ax.md) · [AY–BB、AY×AW](README-ay-bb.md)
+
+旧 checkpoint 续训时按原裁剪、批量和损失权重传参；切到这套配置时使用新输出目录。需要热启动可按各方案指南使用预训练权重。
+
 | 模块 | 实际总参数 | 额外参数 | 训练差异 |
 |---|---:|---:|---|
 | baseline | 1,975,569 | 0 | 同训练器下的原始 CIDNet |

@@ -21,6 +21,10 @@ from measure import calculate_psnr, calculate_ssim
 from net.CIDNet import CIDNet
 
 
+LOSS_DEFAULTS = dict(l1_weight=1.0, ssim_weight=0.5, edge_weight=50.0,
+                     hvi_weight=1.0, perceptual_weight=0.01)
+
+
 def image_index(folder):
     images = {}
     for path in sorted(folder.iterdir()):
@@ -33,13 +37,14 @@ def image_index(folder):
 
 
 class Pairs(Dataset):
-    def __init__(self, root, crop=0):
+    def __init__(self, root, crop=0, *, full_image_training=False):
         low_dir, gt_dir = ('Low', 'Normal') if (root / 'Low').is_dir() else ('low', 'high')
         low, gt = image_index(root / low_dir), image_index(root / gt_dir)
         if not low or low.keys() != gt.keys():
             raise ValueError(f'Empty or unmatched pairs in {root}, mismatches: {sorted(low.keys() ^ gt.keys())[:5]}')
         self.pairs = [(low[k], gt[k]) for k in sorted(low)]
         self.crop = crop
+        self.full_image_training = full_image_training
 
     def __len__(self):
         return len(self.pairs)
@@ -61,10 +66,14 @@ class Pairs(Dataset):
             x = random.randint(0, w - self.crop)
             y = random.randint(0, h - self.crop)
             images = [im.crop((x, y, x + self.crop, y + self.crop)) for im in images]
+        if self.crop or self.full_image_training:
             for flip in (Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.FLIP_TOP_BOTTOM):
                 if random.random() < 0.5:
                     images = [im.transpose(flip) for im in images]
-        return tuple(to_tensor(image) for image in images)
+        tensors = tuple(to_tensor(image) for image in images)
+        if self.full_image_training:
+            return tuple(padded_input(tensor) for tensor in tensors)
+        return tensors
 
 
 def noisy_views(low, std):
@@ -73,10 +82,13 @@ def noisy_views(low, std):
 
 class Objective(nn.Module):
     """RGB and HVI reconstruction, with the original VGG feature objective."""
-    def __init__(self, perceptual_weight):
+    def __init__(self, perceptual_weight, *, l1_weight=1.0, ssim_weight=0.5,
+                 edge_weight=50.0, hvi_weight=1.0):
         super().__init__()
-        self.edge = EdgeLoss(loss_weight=50)
-        self.ssim = SSIM(weight=0.5)
+        self.l1_weight = l1_weight
+        self.hvi_weight = hvi_weight
+        self.edge = EdgeLoss(loss_weight=edge_weight) if edge_weight else None
+        self.ssim = SSIM(weight=ssim_weight) if ssim_weight else None
         self.weight = perceptual_weight
         self.vgg = None
         if self.weight:
@@ -84,12 +96,21 @@ class Objective(nn.Module):
             self.vgg = PerceptualLoss(layers, criterion='mse')
 
     def forward(self, model, output, target):
-        rec = output.new_zeros(())
+        rec = (output.new_zeros(()) if self.l1_weight or self.edge or self.ssim
+               else output.sum() * 0.0)
         perceptual = output.new_zeros(())
-        for pred, gt in ((output, target), (model.HVIT(output), model.HVIT(target))):
-            rec = rec + F.l1_loss(pred, gt) + self.edge(pred, gt) + self.ssim(pred, gt)
+        domains = [(output, target, 1.0)]
+        if self.hvi_weight:
+            domains.append((model.HVIT(output), model.HVIT(target), self.hvi_weight))
+        for pred, gt, weight in domains:
+            if self.l1_weight:
+                rec = rec + weight * self.l1_weight * F.l1_loss(pred, gt)
+            if self.edge is not None:
+                rec = rec + weight * self.edge(pred, gt)
+            if self.ssim is not None:
+                rec = rec + weight * self.ssim(pred, gt)
             if self.vgg is not None:
-                perceptual = perceptual + self.weight * self.vgg(pred, gt)[0]
+                perceptual = perceptual + weight * self.weight * self.vgg(pred, gt)[0]
         return rec, perceptual
 
 
@@ -180,9 +201,13 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
     group.add_argument('--resume', action='store_true', help='Resume latest.pt from --out')
     parser.add_argument('--epochs', type=int, default=1000)
     parser.add_argument('--batch-size', type=int, default=8)
-    parser.add_argument('--crop', type=int, default=256)
+    parser.add_argument('--crop', type=int, default=256, help='Training crop in pixels, or 0 for whole images')
     parser.add_argument('--lr', type=float, default=1e-4)
-    parser.add_argument('--perceptual-weight', type=float, default=0.01)
+    parser.add_argument('--l1-weight', type=float, default=LOSS_DEFAULTS['l1_weight'])
+    parser.add_argument('--ssim-weight', type=float, default=LOSS_DEFAULTS['ssim_weight'])
+    parser.add_argument('--edge-weight', type=float, default=LOSS_DEFAULTS['edge_weight'])
+    parser.add_argument('--hvi-weight', type=float, default=LOSS_DEFAULTS['hvi_weight'])
+    parser.add_argument('--perceptual-weight', type=float, default=LOSS_DEFAULTS['perceptual_weight'])
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--eval-every', type=int, default=10)
@@ -199,12 +224,15 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
         parser.error('eval needs --val-dir and --checkpoint')
     if args.command == 'train' and not args.train_dir:
         parser.error('train needs --train-dir')
-    if min(args.epochs, args.batch_size, args.eval_every, args.crop) < 1 or args.crop % 8:
-        parser.error('positive epochs, batch size and interval required; crop must be a positive multiple of eight')
+    if min(args.epochs, args.batch_size, args.eval_every) < 1 or args.crop < 0 or args.crop % 8:
+        parser.error('epochs, batch size and interval must be positive. Use crop 0 or a positive multiple of eight')
     if args.eval_protocol != 'plain' and args.alpha != 1:
         parser.error('--alpha is an external gain for plain mode; named protocols set their own gain')
-    if args.perceptual_weight < 0 or args.lr <= 0 or args.alpha <= 0 or args.workers < 0:
-        parser.error('invalid loss, learning rate, evaluation gain or worker count')
+    loss_config = {key: getattr(args, key) for key in LOSS_DEFAULTS}
+    if any(not math.isfinite(value) or value < 0 for value in loss_config.values()):
+        parser.error('loss weights must be finite and nonnegative')
+    if args.lr <= 0 or args.alpha <= 0 or args.workers < 0:
+        parser.error('invalid learning rate, evaluation gain or worker count')
     if variant == 'd' and args.command == 'train' and args.perceptual_weight == 0:
         parser.error('D requires a nonzero perceptual loss')
     if variant == 'i' and not 0 < args.hard_fraction <= 1:
@@ -233,7 +261,8 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
 
     if configure:
         configure(model, vars(args))
-    train = train_dataset(args) if train_dataset else Pairs(args.train_dir, args.crop)
+    train = (train_dataset(args) if train_dataset else
+             Pairs(args.train_dir, args.crop, full_image_training=args.crop == 0))
     out = args.out or Path('results/experiments') / args.train_dir.parent.name / variant
     out.mkdir(parents=True, exist_ok=True)
     latest = out / 'latest.pt'
@@ -254,15 +283,15 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
         del source
     if prepare_train and not args.resume:
         prepare_train(model, args)
-    objective = Objective(args.perceptual_weight).to(device)
+    objective = Objective(**loss_config).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-7)
     history = []
     best, start = -math.inf, 0
     if args.resume:
         state = load_model(latest, model, variant)
-        old_config = {'eval_protocol': 'plain', 'gt_mean': False, **state['config']}
-        for key in ('eval_protocol', 'gt_mean', *resume_keys, 'epochs', 'train_dir', 'crop', 'batch_size', 'perceptual_weight', 'alpha', 'val_dir',
+        old_config = {'eval_protocol': 'plain', 'gt_mean': False, **LOSS_DEFAULTS, **state['config']}
+        for key in ('eval_protocol', 'gt_mean', *resume_keys, 'epochs', 'train_dir', 'crop', 'batch_size', *LOSS_DEFAULTS, 'alpha', 'val_dir',
                     'seed', 'lr', 'noise_std', 'bands', 'band_mode', 'band_weight',
                     'consistency_weight', 'disable_projection', 'chroma_weight', 'hard_weight', 'hard_fraction'):
             if config.get(key) != old_config.get(key):
