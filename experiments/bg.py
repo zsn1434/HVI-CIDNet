@@ -1,0 +1,98 @@
+"""Neighbor agreement guides spatial propagation and decoder skip fusion."""
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+from experiments import ay, coordinate_pyramid
+from experiments.af_backbone import conv, run
+from experiments.be import intensity
+
+
+def complementary_views(rgb, beta):
+    phases = F.pixel_unshuffle(rgb, 2).unflatten(1, (3, 4))
+    a = (phases[:, :, 0] + phases[:, :, 3]) * 0.5
+    b = (phases[:, :, 1] + phases[:, :, 2]) * 0.5
+
+    def coordinates(x):
+        return torch.cat((intensity(x, beta), x[:, :1] - x[:, 1:2], x[:, 2:] - x[:, 1:2]), 1)
+
+    return coordinates(a), coordinates(b)
+
+
+def conductance(a, b, scale):
+    # An edge common to the two views blocks transport in proportion to its contrast.
+    # Disagreeing signs contribute zero. Use identical treatment at both ends of an edge.
+    def edge_weights(da, db):
+        common = torch.where(da * db > 0, torch.minimum(da.abs(), db.abs()), 0.)
+        return torch.exp(-(common * scale).sum(1, keepdim=True))
+
+    return (edge_weights(a[..., 1:] - a[..., :-1], b[..., 1:] - b[..., :-1]),
+            edge_weights(a[..., 1:, :] - a[..., :-1, :], b[..., 1:, :] - b[..., :-1, :]))
+
+
+def diffuse(features, weights):
+    wx, wy = weights
+    dx = wx * (features[..., 1:] - features[..., :-1])
+    dy = wy * (features[..., 1:, :] - features[..., :-1, :])
+    flow = F.pad(dx, (0, 1)) - F.pad(dx, (1, 0)) + F.pad(dy, (0, 0, 0, 1)) - F.pad(dy, (0, 0, 1, 0))
+    return features + 0.24 * flow
+
+
+class AgreementCIDNet(coordinate_pyramid.CoordinatePyramid):
+    def __init__(self):
+        super().__init__()
+        self.edge_scale = nn.Parameter(torch.tensor([10., 4., 4.]).view(1, 3, 1, 1))
+        self.uniform_edges = False
+        self.blind_skip = False
+        self.analysis = nn.Sequential(conv(144, 80), nn.SiLU(), conv(80, 80, 3))
+        self.propagated = conv(80, 144)
+        self.prior = nn.Sequential(conv(144, 72, 3), nn.SiLU(), conv(72, 72 * 4), nn.PixelShuffle(2))
+        self.skip_weight = nn.Sequential(conv(8, 32, 3), nn.SiLU(), nn.Conv2d(32, 72, 1))
+        nn.init.constant_(self.skip_weight[-1].bias, 1.)
+
+    def half_to_quarter(self, hv, light, guide):
+        rgb, beta = guide
+        a, b = complementary_views(rgb, beta)
+        disagreement = (a - b).abs()
+        deep_hv, deep_light, _ = self.down_to_quarter(hv, light)
+        if self.encoder_enabled:
+            weights = conductance(F.avg_pool2d(a, 2), F.avg_pool2d(b, 2), F.softplus(self.edge_scale))
+            if self.uniform_edges:
+                weights = tuple(torch.ones_like(w) for w in weights)
+            joint = torch.cat((deep_hv, deep_light), 1)
+            features = self.analysis(joint)
+            smooth = diffuse(diffuse(features, weights), weights)
+            update_hv, update_light = self.propagated(smooth - features).chunk(2, 1)
+            deep_hv, deep_light = deep_hv + update_hv, deep_light + update_light
+        return deep_hv, deep_light, (hv, light, (a + b) * 0.5, disagreement)
+
+    def up_to_half(self, hv, light, skip):
+        hv_skip, light_skip, mean, disagreement = skip
+        if self.decoder_enabled:
+            prior = self.prior(torch.cat((hv, light), 1))
+            residual = torch.cat((hv_skip, light_skip), 1) - prior
+            color_res, light_res = residual.chunk(2, 1)
+            if self.blind_skip:
+                disagreement = torch.zeros_like(disagreement)
+            evidence = torch.cat((mean, disagreement, color_res.abs().mean(1, keepdim=True),
+                                  light_res.abs().mean(1, keepdim=True)), 1)
+            keep = self.skip_weight(evidence).sigmoid()
+            hv_skip, light_skip = (prior + keep * residual).chunk(2, 1)
+        return super().up_to_half(hv, light, (hv_skip, light_skip))
+
+
+def options(parser):
+    coordinate_pyramid.options(parser)
+    parser.add_argument('--uniform-edges', action='store_true')
+    parser.add_argument('--blind-skip', action='store_true')
+
+
+def configure(model, config):
+    coordinate_pyramid.configure(model, config)
+    model.uniform_edges = config['uniform_edges']
+    model.blind_skip = config['blind_skip']
+
+
+if __name__ == '__main__':
+    run('bg', AgreementCIDNet, options, configure, (*coordinate_pyramid.CONFIG_KEYS, 'uniform_edges', 'blind_skip'),
+        backward=ay.backward, dataset=ay.ContextCrops)
