@@ -24,6 +24,8 @@ Previous Version: [You Only Need One Color Space: An Efficient Network for Low-l
 
 **BC** 将 AY 自适应亮度坐标、亮度引导的频带跳连和保持亮度的色度解码整合到一个模型。[训练与消融](experiments/README-bc.md)
 
+**BE** 用 AY 的亮度坐标改造 I/HV 双路降采样和两级解码交互。[主干改动、训练与消融](experiments/README-be.md)
+
 **AY、AZ、BA、BB 与 AY×AW** 分别提供亮度坐标、步幅选择、低光重投影、同图色度检索和组合对照。[训练、诊断与评测命令](experiments/README-ay-bb.md)
 
 **AT–AX 五个 AF-wide 主干方案**可独立训练和评测。[LOLv2-Real 训练命令、模型参数和消融设置](experiments/README-at-ax.md)

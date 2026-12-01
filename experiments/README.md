@@ -4,6 +4,8 @@
 
 **BC** 将 AY 自适应亮度坐标、亮度引导的频带跳连和保持亮度的色度解码整合到一个模型。[训练与消融](README-bc.md)
 
+**BE** 将 AY 的亮度坐标用于 I/HV 双路降采样和两级解码交互。[主干改动、训练与消融](README-be.md)
+
 **AY、AZ、BA、BB 与 AY×AW** 分别提供亮度坐标、步幅选择、低光重投影、同图色度检索和组合对照。[训练、诊断与评测命令](README-ay-bb.md)
 
 AT–AX 在 AF-wide 上分别改造逐尺度解码、区域交互、跳连、色度更新和整图曝光场。[训练、参数与消融指南](README-at-ax.md)
@@ -20,7 +22,7 @@ W–Z 接续 C、P、R、M 的实验结果，提供四个独立训练入口及�
 
 ## 当前 LOL 训练与评测配置
 
-AT–AX、AY–BB、AY×AW 以及 AF-wide 对照按下表运行。L1、D、E 分别表示像素 L1、SSIM 损失和边缘损失。每个域分别计算 `L1 + D + E + P × VGG` 的加权结果，再按 `Loss_RGB + HVI_weight × Loss_HVI` 合并。Real 的 L1、D、E 在 **RGB 和 HVI 两个域都置零**，基础目标是两个域的 VGG 感知损失。各方案已有的额外监督仍按该方案配置执行。
+AT–AX、AY–BB、AY×AW、BC、BE 以及 AF-wide 对照按下表运行。L1、D、E 分别表示像素 L1、SSIM 损失和边缘损失。每个域分别计算 `L1 + D + E + P × VGG` 的加权结果，再按 `Loss_RGB + HVI_weight × Loss_HVI` 合并。Real 的 L1、D、E 在 **RGB 和 HVI 两个域都置零**，基础目标是两个域的 VGG 感知损失。各方案已有的额外监督仍按该方案配置执行。
 
 | 数据集 | 裁剪 | Batch size | L1 | D | E | HVI | P | 验证与测试 |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
