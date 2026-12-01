@@ -35,8 +35,10 @@ class LiftingSkip(nn.Module):
         pixels = torch.stack(haar(low, *detail.chunk(3, 1)), dim=2).flatten(1, 2)
         return F.pixel_shuffle(pixels, 2)
 
-    def reconstruct(self, deep, joint, skip):
+    def reconstruct(self, deep, joint, skip, *, retention=None):
         low, detail = skip
+        if retention is not None:
+            detail = (detail.unflatten(1, (3, -1)) * retention.unsqueeze(2)).flatten(1, 2)
         if self.mode != 'fixed':
             detail = detail + self.detail_delta(joint)
         return self.synthesize(low + self.low_delta(deep), detail)

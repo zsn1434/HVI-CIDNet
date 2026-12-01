@@ -51,6 +51,11 @@ class AdaptiveCoordinateCIDNet(AFBackbone):
             return self.trans.PHVIT(state)
         light = state[:, 2:].clamp(0, 1)
         color = state[:, :2].clamp(-1, 1) / self.radius(light)
+        ray = self.rgb_ray(color)
+        rgb = (light * ray / (1 - beta + beta * luma(ray)).clamp_min(1e-6)).clamp(0, 1)
+        return rgb * self.trans.alpha if self.trans.gated2 else rgb
+
+    def rgb_ray(self, color):
         color = color.clamp(-1, 1)
         x, y = color.split(1, 1)
         # Gray has no hue; choose a constant atan2 argument there for finite gradients.
@@ -60,9 +65,7 @@ class AdaptiveCoordinateCIDNet(AFBackbone):
         if self.trans.gated:
             saturation = saturation * self.trans.alpha_s
         phase = (hue6 + color.new_tensor([5, 3, 1])[None, :, None, None]).remainder(6)
-        ray = 1 - saturation.clamp(max=1) * torch.minimum(phase, 4 - phase).clamp(0, 1)
-        rgb = (light * ray / (1 - beta + beta * luma(ray)).clamp_min(1e-6)).clamp(0, 1)
-        return rgb * self.trans.alpha if self.trans.gated2 else rgb
+        return 1 - saturation.clamp(max=1) * torch.minimum(phase, 4 - phase).clamp(0, 1)
 
     def restoration_state(self, hvi, hv, light, half_skip, full_skip):
         residual = self.refine_residual(hvi, self.proposal(hv, light, half_skip, full_skip))

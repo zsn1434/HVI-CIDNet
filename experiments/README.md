@@ -2,6 +2,8 @@
 
 从仓库根目录使用 `python -m experiments.<方案> train` 训练，使用同一模块的 `eval` 评测。每个方案文件都定义了自己的改动。公共训练器在 `experiments/runner.py`。基线沿用原 CIDNet 的解码连线。P 单独检验将 I_LCA5 输出接回主路径的作用。
 
+**BC** 将 AY 自适应亮度坐标、亮度引导的频带跳连和保持亮度的色度解码整合到一个模型。[训练与消融](README-bc.md)
+
 **AY、AZ、BA、BB 与 AY×AW** 分别提供亮度坐标、步幅选择、低光重投影、同图色度检索和组合对照。[训练、诊断与评测命令](README-ay-bb.md)
 
 AT–AX 在 AF-wide 上分别改造逐尺度解码、区域交互、跳连、色度更新和整图曝光场。[训练、参数与消融指南](README-at-ax.md)

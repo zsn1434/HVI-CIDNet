@@ -19,6 +19,9 @@ class AFBackbone(WideResidualCIDNet):
     def down_to_quarter(self, hv, light):
         return self.HVE_block2(hv), self.IE_block2(light), (hv, light)
 
+    def half_to_quarter(self, hv, light, guide):
+        return self.down_to_quarter(hv, light)
+
     def quarter_encoder(self, hv, light, hvi):
         return hv, light, self.HV_LCA2(hv, light), self.I_LCA2(light, hv)
 
@@ -26,9 +29,9 @@ class AFBackbone(WideResidualCIDNet):
         # AF-wide's I_LCA5 output is bypassed. AU explicitly reconnects it.
         return self.HV_LCA5(hv, light), light
 
-    def encode_stages(self, hvi, stem):
+    def encode_stages(self, hvi, stem, *, skip_guide=None):
         hv0, hv, light = self.half_encoder(hvi, stem)
-        hv, light, half_skip = self.down_to_quarter(hv, light)
+        hv, light, half_skip = self.half_to_quarter(hv, light, skip_guide)
         hv, light, hv_skip, light_skip = self.quarter_encoder(hv, light, hvi)
         hv, light = self.bottleneck(self.HVE_block3(hv), self.IE_block3(light))
         hv = self.HVD_block3(hv, hv_skip)
