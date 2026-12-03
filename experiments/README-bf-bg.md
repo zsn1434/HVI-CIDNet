@@ -77,6 +77,43 @@ done
 
 任一入口加 `--ay-encoder --ay-decoder` 可恢复 AY 计算路径。用 `--beta-mode max`、`shared` 和默认的 `image` 区分固定坐标、全数据共享坐标与逐图坐标。LOLv1 使用 crop256 / batch 8 和 GT-Mean，Syn 使用整图 / batch 1 和 plain。将通用训练命令的 MODEL 改成 bf 或 bg 即可。[三个数据集的训练与评测配置](README.md#当前-lol-训练与评测配置)
 
+## 原版 BG 的 LOLv2-Real 消融
+
+从仓库根目录运行。数据根目录包含 `Train`、独立的 `Val` 及最终评测用的 `Test`，每个划分包含配对的 `Low/Normal` 或 `low/high`。默认训练使用 crop 400、batch 8、seed 42 和 1500 轮。三项重建损失权重为 0，RGB 和 HVI 两域各使用权重为 0.01 的 VGG 感知损失。验证和测试统一使用 `lolv2-real` 的内部增益 0.8，关闭 GT-Mean。
+
+```bash
+REAL=./datasets/LOLv2/Real_captured
+OUT=./results/lolv2_real_bg_ablation
+bash experiments/run_bg_real_ablation.sh train "$REAL" "$OUT"
+bash experiments/run_bg_real_ablation.sh eval "$REAL" "$OUT"
+```
+
+默认运行下表的九组。命令末尾可指定任意组名。
+
+| 组名 | 传给 `experiments.bg` 的额外参数 | 对照 |
+|---|---|---|
+| `full` | 默认 | 完整 BG |
+| `ay_control` | `--ay-encoder --ay-decoder` | 两处 BG 模块均关闭，使用 AY 前向路径 |
+| `encoder_only` | `--ay-decoder` | 保留 BG 编码传播，使用 AY 跳连 |
+| `decoder_only` | `--ay-encoder` | 使用 AY 编码，保留 BG 跳连融合 |
+| `uniform_edges` | `--uniform-edges` | 保留两步传播，各条边等权 |
+| `blind_skip` | `--blind-skip` | 跳连门控继续读取均值和特征差值，观测分歧设零 |
+| `no_heads` | `--no-coarse-head --no-fine-head` | 直接使用 BG 主干残差 |
+| `coarse_only` | `--no-fine-head` | 主干残差只经半分辨率粗头校正 |
+| `fine_only` | `--no-coarse-head` | 全分辨率细头直接读取主干残差 |
+
+例如，复用同配方下已有的 `full` 结果时，可只补训两个头的三个对照组。提前停止的组用 `resume` 恢复，保留同一目录和预算。
+
+```bash
+bash experiments/run_bg_real_ablation.sh train "$REAL" "$OUT" no_heads coarse_only fine_only
+bash experiments/run_bg_real_ablation.sh resume "$REAL" "$OUT" fine_only
+bash experiments/run_bg_real_ablation.sh eval "$REAL" "$OUT" full no_heads coarse_only fine_only
+```
+
+各组目录保存 `config.json`、`metrics.jsonl`、`latest.pt` 和按 Val PSNR 选出的 `best.pt`。测试从 checkpoint 恢复各组开关，输出 PSNR、SSIM 和 LPIPS。粗细头对照组都启用 BG 编码和解码，关闭的头跳过前向，其参数仍随 checkpoint 保存。同预算下比较 `coarse_only` 与 `no_heads`、`fine_only` 与 `no_heads`，再看 `full` 相对于两个单头组的增益。
+
+如需消融亮度坐标，可将 `beta_shared` 和 `beta_max` 作为组名追加，分别使用全数据共享 β 和原版最大通道亮度。可通过环境变量 `BG_PYTHON`、`BG_EPOCHS`、`BG_EVAL_EVERY`、`BG_CROP`、`BG_BATCH_SIZE`、`BG_WORKERS` 和 `BG_SEED` 调整运行方式。`BG_INIT_AF_WIDE` 可让各组从同一个 AF-wide checkpoint 热启动。公平对比时，各组使用相同初始化、数据划分和训练预算。
+
 ## BG 的 SID 训练与黑图修复
 
 AY 和 BG 共用的解码器现在给近灰像素使用固定色调，避免 `atan2` 反传时出现 NaN 或 Inf。这项修复自动生效。BG 还可以用 `--preclamp-i-weight` 在最终亮度截断前加入 Smooth L1 监督。目标亮度使用低光整图预测的 β 从长曝光 GT 计算。这条梯度在原始亮度低于零时仍然有效。该选项默认关闭。

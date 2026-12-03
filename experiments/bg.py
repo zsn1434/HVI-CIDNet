@@ -51,6 +51,8 @@ class AgreementCIDNet(coordinate_pyramid.CoordinatePyramid):
         self.edge_scale = nn.Parameter(torch.tensor([10., 4., 4.]).view(1, 3, 1, 1))
         self.uniform_edges = False
         self.blind_skip = False
+        self.coarse_enabled = True
+        self.fine_enabled = True
         self.analysis = nn.Sequential(conv(144, 80), nn.SiLU(), conv(80, 80, 3))
         self.propagated = conv(80, 144)
         self.prior = nn.Sequential(conv(144, 72, 3), nn.SiLU(), conv(72, 72 * 4), nn.PixelShuffle(2))
@@ -99,6 +101,16 @@ class AgreementCIDNet(coordinate_pyramid.CoordinatePyramid):
             hv_skip, light_skip = self.refine_skip(shallow, fused, disagreement, *extra).chunk(2, 1)
         return super().up_to_half(hv, light, (hv_skip, light_skip))
 
+    def coarse_residual(self, hvi, residual):
+        if not self.coarse_enabled:
+            return residual
+        return super().coarse_residual(hvi, residual)
+
+    def refine_residual(self, hvi, residual):
+        if not self.fine_enabled:
+            return self.coarse_residual(hvi, residual)
+        return super().refine_residual(hvi, residual)
+
 
 def backward(model, low, small, target, objective, args):
     hvi, stem, beta, rgb = model.input_features(low, small)
@@ -119,6 +131,14 @@ def options(parser):
                         help='Smooth L1 weight on brightness before RGB decoding (off by default)')
 
 
+def original_bg_options(parser):
+    options(parser)
+    parser.add_argument('--no-coarse-head', action='store_true', default=None,
+                        help='Bypass the half-resolution residual correction')
+    parser.add_argument('--no-fine-head', action='store_true', default=None,
+                        help='Bypass the full-resolution residual correction')
+
+
 def configure(model, config):
     coordinate_pyramid.configure(model, config)
     weight = config.get('preclamp_i_weight')
@@ -126,10 +146,13 @@ def configure(model, config):
         raise ValueError('--preclamp-i-weight must be finite and nonnegative')
     model.uniform_edges = config['uniform_edges']
     model.blind_skip = config['blind_skip']
+    model.coarse_enabled = not config.get('no_coarse_head')
+    model.fine_enabled = not config.get('no_fine_head')
 
 
 CONFIG_KEYS = (*coordinate_pyramid.CONFIG_KEYS, 'uniform_edges', 'blind_skip', 'preclamp_i_weight')
 
 
 if __name__ == '__main__':
-    run('bg', AgreementCIDNet, options, configure, CONFIG_KEYS, backward=backward, dataset=ay.ContextCrops)
+    run('bg', AgreementCIDNet, original_bg_options, configure, (*CONFIG_KEYS, 'no_coarse_head', 'no_fine_head'),
+        backward=backward, dataset=ay.ContextCrops)

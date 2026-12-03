@@ -9,6 +9,25 @@ from experiments.runner import Objective
 
 
 class CoordinateVariantsTest(unittest.TestCase):
+    def test_original_bg_correction_heads_can_be_ablated_independently(self):
+        model = bg.AgreementCIDNet()
+        with torch.no_grad():
+            model.coarse[-1].bias.fill_(0.15)
+            model.fine[-1].weight.normal_(std=0.02)
+        hvi = torch.rand(2, 3, 16, 24)
+        proposal = torch.rand_like(hvi) * 0.15
+        with torch.no_grad():
+            after_coarse = model.coarse_residual(hvi, proposal)
+            for coarse in (False, True):
+                for fine in (False, True):
+                    with self.subTest(coarse=coarse, fine=fine):
+                        model.coarse_enabled = coarse
+                        model.fine_enabled = fine
+                        expected = after_coarse if coarse else proposal
+                        if fine:
+                            expected = expected + model.fine(torch.cat((hvi, expected), 1))
+                        torch.testing.assert_close(model.refine_residual(hvi, proposal), expected, rtol=0, atol=0)
+
     def test_near_gray_bg_decode_has_finite_gradients(self):
         model = bg.AgreementCIDNet()
         color = torch.tensor([[[[0., 1e-23, -1e-23, -1e-8, 0.2]],
