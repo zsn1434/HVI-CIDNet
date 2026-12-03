@@ -15,17 +15,22 @@ def complementary_views(rgb, beta):
     a = (phases[:, :, 0] + phases[:, :, 3]) * 0.5
     b = (phases[:, :, 1] + phases[:, :, 2]) * 0.5
 
-    def coordinates(x):
-        return torch.cat((intensity(x, beta), x[:, :1] - x[:, 1:2], x[:, 2:] - x[:, 1:2]), 1)
+    return coordinates(a, beta), coordinates(b, beta)
 
-    return coordinates(a), coordinates(b)
+
+def coordinates(rgb, beta):
+    return torch.cat((intensity(rgb, beta), rgb[:, :1] - rgb[:, 1:2], rgb[:, 2:] - rgb[:, 1:2]), 1)
+
+
+def common_contrast(a, b):
+    return torch.where(a * b > 0, torch.minimum(a.abs(), b.abs()), 0.)
 
 
 def conductance(a, b, scale):
     # An edge common to the two views blocks transport in proportion to its contrast.
     # Disagreeing signs contribute zero. Use identical treatment at both ends of an edge.
     def edge_weights(da, db):
-        common = torch.where(da * db > 0, torch.minimum(da.abs(), db.abs()), 0.)
+        common = common_contrast(da, db)
         return torch.exp(-(common * scale).sum(1, keepdim=True))
 
     return (edge_weights(a[..., 1:] - a[..., :-1], b[..., 1:] - b[..., :-1]),
@@ -52,13 +57,18 @@ class AgreementCIDNet(coordinate_pyramid.CoordinatePyramid):
         self.skip_weight = nn.Sequential(conv(8, 32, 3), nn.SiLU(), nn.Conv2d(32, 72, 1))
         nn.init.constant_(self.skip_weight[-1].bias, 1.)
 
+    def half_evidence(self, rgb, beta):
+        return complementary_views(rgb, beta)
+
+    def propagation_weights(self, a, b, *extra):
+        return conductance(F.avg_pool2d(a, 2), F.avg_pool2d(b, 2), F.softplus(self.edge_scale))
+
     def half_to_quarter(self, hv, light, guide):
-        rgb, beta = guide
-        a, b = complementary_views(rgb, beta)
+        a, b, *extra = self.half_evidence(*guide)
         disagreement = (a - b).abs()
         deep_hv, deep_light, _ = self.down_to_quarter(hv, light)
         if self.encoder_enabled:
-            weights = conductance(F.avg_pool2d(a, 2), F.avg_pool2d(b, 2), F.softplus(self.edge_scale))
+            weights = self.propagation_weights(a, b, *extra)
             if self.uniform_edges:
                 weights = tuple(torch.ones_like(w) for w in weights)
             joint = torch.cat((deep_hv, deep_light), 1)
@@ -66,20 +76,23 @@ class AgreementCIDNet(coordinate_pyramid.CoordinatePyramid):
             smooth = diffuse(diffuse(features, weights), weights)
             update_hv, update_light = self.propagated(smooth - features).chunk(2, 1)
             deep_hv, deep_light = deep_hv + update_hv, deep_light + update_light
-        return deep_hv, deep_light, (hv, light, (a + b) * 0.5, disagreement)
+        return deep_hv, deep_light, (hv, light, (a + b) * 0.5, disagreement, *extra)
+
+    def skip_logits(self, shallow, prior, mean, disagreement, *extra):
+        color_res, light_res = (shallow - prior).chunk(2, 1)
+        if self.blind_skip:
+            disagreement = torch.zeros_like(disagreement)
+        evidence = torch.cat((mean, disagreement, color_res.abs().mean(1, keepdim=True),
+                              light_res.abs().mean(1, keepdim=True)), 1)
+        return self.skip_weight(evidence)
 
     def up_to_half(self, hv, light, skip):
-        hv_skip, light_skip, mean, disagreement = skip
+        hv_skip, light_skip, mean, disagreement, *extra = skip
         if self.decoder_enabled:
             prior = self.prior(torch.cat((hv, light), 1))
-            residual = torch.cat((hv_skip, light_skip), 1) - prior
-            color_res, light_res = residual.chunk(2, 1)
-            if self.blind_skip:
-                disagreement = torch.zeros_like(disagreement)
-            evidence = torch.cat((mean, disagreement, color_res.abs().mean(1, keepdim=True),
-                                  light_res.abs().mean(1, keepdim=True)), 1)
-            keep = self.skip_weight(evidence).sigmoid()
-            hv_skip, light_skip = (prior + keep * residual).chunk(2, 1)
+            shallow = torch.cat((hv_skip, light_skip), 1)
+            keep = self.skip_logits(shallow, prior, mean, disagreement, *extra).sigmoid()
+            hv_skip, light_skip = (prior + keep * (shallow - prior)).chunk(2, 1)
         return super().up_to_half(hv, light, (hv_skip, light_skip))
 
 
@@ -111,7 +124,8 @@ def configure(model, config):
     model.blind_skip = config['blind_skip']
 
 
+CONFIG_KEYS = (*coordinate_pyramid.CONFIG_KEYS, 'uniform_edges', 'blind_skip', 'preclamp_i_weight')
+
+
 if __name__ == '__main__':
-    run('bg', AgreementCIDNet, options, configure,
-        (*coordinate_pyramid.CONFIG_KEYS, 'uniform_edges', 'blind_skip', 'preclamp_i_weight'),
-        backward=backward, dataset=ay.ContextCrops)
+    run('bg', AgreementCIDNet, options, configure, CONFIG_KEYS, backward=backward, dataset=ay.ContextCrops)

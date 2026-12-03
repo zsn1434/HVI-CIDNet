@@ -26,6 +26,8 @@ Previous Version: [You Only Need One Color Space: An Efficient Network for Low-l
 
 **BF 与 BG** 分别用逐图亮度方向传递颜色细节、用互补像素观测指导空间传播与跳连融合。[训练、观测与消融](experiments/README-bf-bg.md) · [BG 的 SID 训练与黑图修复](experiments/README-bf-bg.md#bg-的-sid-训练与黑图修复)
 
+**BG 升级**提供多尺度方向传播、I/HV 跳连可靠度、双观测粗亮度校正及三项合成的独立入口。[训练与评测](experiments/README-bg-upgrade.md)
+
 **BE** 用 AY 的亮度坐标改造 I/HV 双路降采样和两级解码交互。[主干改动、训练与消融](experiments/README-be.md)
 
 **AY、AZ、BA、BB 与 AY×AW** 分别提供亮度坐标、步幅选择、低光重投影、同图色度检索和组合对照。[训练、诊断与评测命令](experiments/README-ay-bb.md)
