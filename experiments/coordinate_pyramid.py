@@ -11,9 +11,12 @@ class CoordinatePyramid(ay.AdaptiveCoordinateCIDNet):
     def input_features(self, rgb, small=None):
         return (*super().input_features(rgb, small), rgb)
 
-    def enhance(self, hvi, stem, beta, rgb):
+    def predict_state(self, hvi, stem, beta, rgb):
         stages = self.encode_stages(hvi, stem, skip_guide=(rgb, beta))
-        return self.decode_color(self.restoration_state(*stages), beta)
+        return self.restoration_state(*stages)
+
+    def enhance(self, hvi, stem, beta, rgb):
+        return self.decode_color(self.predict_state(hvi, stem, beta, rgb), beta)
 
 
 def options(parser):

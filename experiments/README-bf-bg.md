@@ -76,3 +76,27 @@ done
 | `train_real bg bg_blind --blind-skip` | 只在解码门中遮掉两份观测的分歧，仍可读取原图均值和特征残差 |
 
 任一入口加 `--ay-encoder --ay-decoder` 可恢复 AY 计算路径。用 `--beta-mode max`、`shared` 和默认的 `image` 区分固定坐标、全数据共享坐标与逐图坐标。LOLv1 使用 crop256 / batch 8 和 GT-Mean，Syn 使用整图 / batch 1 和 plain。将通用训练命令的 MODEL 改成 bf 或 bg 即可。[三个数据集的训练与评测配置](README.md#当前-lol-训练与评测配置)
+
+## BG 的 SID 训练与黑图修复
+
+AY 和 BG 共用的解码器现在给近灰像素使用固定色调，避免 `atan2` 反传时出现 NaN 或 Inf。这项修复自动生效。BG 还可以用 `--preclamp-i-weight` 在最终亮度截断前加入 Smooth L1 监督。目标亮度使用低光整图预测的 β 从长曝光 GT 计算。这条梯度在原始亮度低于零时仍然有效。该选项默认关闭。
+
+将 SID 短曝光和对应长曝光整理为渲染后的 RGB 图。每个划分使用 `Low/Normal` 或 `low/high`，每对图使用相同文件名和尺寸。如果一个场景有多张短曝光，可以用不同的文件名重复保存对应的长曝光。先按场景划分 Train、Val、Test，再整理文件。
+
+在仓库根目录运行。下面沿用 400 裁块和 batch 8，先用 L1 与截断前亮度监督验证训练稳定性。`--preclamp-i-weight 1` 是起点。用独立 Val 确认梯度有限、出图亮度和误差改善后，再确定完整训练的损失配方。
+
+```bash
+SID=./datasets/SID_paired
+OUT=./results/sid/bg_preclamp
+
+python -m experiments.bg train \
+  --train-dir "$SID/Train" --val-dir "$SID/Val" --out "$OUT" \
+  --crop 400 --batch-size 8 --epochs 1500 --eval-every 10 --lr 0.0001 \
+  --l1-weight 1 --ssim-weight 0 --edge-weight 0 --hvi-weight 1 \
+  --perceptual-weight 0 --preclamp-i-weight 1 --eval-protocol plain
+
+python -m experiments.bg eval \
+  --checkpoint "$OUT/best.pt" --val-dir "$SID/Test" --eval-protocol plain --lpips
+```
+
+只验证色调修复时，使用原来的损失配置并省略 `--preclamp-i-weight`。改变损失时使用新的输出目录。`--resume` 要求与旧运行使用相同的训练配置，且 checkpoint 中的模型和优化器状态有限。新运行也可用原版 CIDNet 权重 `--init` 或 AF-wide 实验权重 `--init-af-wide` 初始化。SID 用 BG 自己的评测入口和 `plain` 协议。

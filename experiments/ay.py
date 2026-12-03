@@ -58,9 +58,13 @@ class AdaptiveCoordinateCIDNet(AFBackbone):
     def rgb_ray(self, color):
         color = color.clamp(-1, 1)
         x, y = color.split(1, 1)
-        # Gray has no hue; choose a constant atan2 argument there for finite gradients.
-        x_safe = torch.where((x == 0) & (y == 0), torch.ones_like(x), x)
-        hue6 = (torch.atan2(y, x_safe) * (3 / math.pi)).remainder(6)
+        if color.dtype in (torch.float16, torch.bfloat16):
+            x, y = x.float(), y.float()
+        # atan2 backward can overflow before saturation cancels the near-gray singularity.
+        near_gray = torch.maximum(x.abs(), y.abs()) < 1e-8
+        x_safe = torch.where(near_gray, 1., x)
+        y_safe = torch.where(near_gray, 0., y)
+        hue6 = (torch.atan2(y_safe, x_safe) * (3 / math.pi)).remainder(6).to(color.dtype)
         saturation = torch.linalg.vector_norm(color, dim=1, keepdim=True)
         if self.trans.gated:
             saturation = saturation * self.trans.alpha_s

@@ -24,7 +24,7 @@ Previous Version: [You Only Need One Color Space: An Efficient Network for Low-l
 
 **BC** 将 AY 自适应亮度坐标、亮度引导的频带跳连和保持亮度的色度解码整合到一个模型。[训练与消融](experiments/README-bc.md)
 
-**BF 与 BG** 分别用逐图亮度方向传递颜色细节、用互补像素观测指导空间传播与跳连融合。[训练、观测与消融](experiments/README-bf-bg.md)
+**BF 与 BG** 分别用逐图亮度方向传递颜色细节、用互补像素观测指导空间传播与跳连融合。[训练、观测与消融](experiments/README-bf-bg.md) · [BG 的 SID 训练与黑图修复](experiments/README-bf-bg.md#bg-的-sid-训练与黑图修复)
 
 **BE** 用 AY 的亮度坐标改造 I/HV 双路降采样和两级解码交互。[主干改动、训练与消融](experiments/README-be.md)
 

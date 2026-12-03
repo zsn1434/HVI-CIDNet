@@ -1,11 +1,43 @@
 import unittest
+from types import SimpleNamespace
 
 import torch
 
 from experiments import ay, bf, bg
+from experiments.aa import thumbnail
+from experiments.runner import Objective
 
 
 class CoordinateVariantsTest(unittest.TestCase):
+    def test_near_gray_bg_decode_has_finite_gradients(self):
+        model = bg.AgreementCIDNet()
+        color = torch.tensor([[[[0., 1e-23, -1e-23, -1e-8, 0.2]],
+                               [[0., -2e-23, 1e-23, -1e-8, -0.1]]]])
+        state = torch.cat((color, torch.full_like(color[:, :1], 0.0023)), dim=1).requires_grad_()
+        beta = state.new_full((1, 1, 1, 1), 0.12)
+        prediction = model.decode_color(state, beta)
+        torch.testing.assert_close(prediction[..., :3], torch.full_like(prediction[..., :3], 0.0023))
+        (prediction - 0.2).abs().mean().backward()
+        self.assertTrue(torch.isfinite(state.grad).all())
+        self.assertGreater(state.grad[:, :2, :, -1].abs().sum().item(), 0.)
+
+    def test_preclamp_light_loss_drives_black_bg_output_up(self):
+        torch.manual_seed(42)
+        model = bg.AgreementCIDNet()
+        with torch.no_grad():
+            model.fine[-1].bias[2] = -0.2
+        low = torch.rand(2, 3, 24, 32) * 0.012
+        target = 0.18 + 12 * low
+        small = thumbnail(low)
+        objective = Objective(perceptual_weight=0, l1_weight=1, ssim_weight=0, edge_weight=0, hvi_weight=1)
+        self.assertEqual(model(low).count_nonzero().item(), 0)
+        bg.backward(model, low, small, target, objective, SimpleNamespace(preclamp_i_weight=None))
+        self.assertEqual(model.fine[-1].bias.grad[2].item(), 0.)
+        model.zero_grad(set_to_none=True)
+        bg.backward(model, low, small, target, objective, SimpleNamespace(preclamp_i_weight=1.))
+        self.assertLess(model.fine[-1].bias.grad[2].item(), 0.)
+        self.assertTrue(all(torch.isfinite(p.grad).all() for p in model.parameters() if p.grad is not None))
+
     def test_reflection_preserves_detail_and_transports_frames(self):
         torch.manual_seed(10)
         center = torch.rand(2, 3, 4, 5)

@@ -1,4 +1,6 @@
 """Neighbor agreement guides spatial propagation and decoder skip fusion."""
+import math
+
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -81,18 +83,35 @@ class AgreementCIDNet(coordinate_pyramid.CoordinatePyramid):
         return super().up_to_half(hv, light, (hv_skip, light_skip))
 
 
+def backward(model, low, small, target, objective, args):
+    hvi, stem, beta, rgb = model.input_features(low, small)
+    state = model.predict_state(hvi, stem, beta, rgb)
+    loss = sum(objective(model, model.decode_color(state, beta), target))
+    if args.preclamp_i_weight:
+        target_light = intensity(target, beta.detach())
+        loss = loss + args.preclamp_i_weight * F.smooth_l1_loss(state[:, 2:3], target_light)
+    loss.backward()
+    return loss.detach()
+
+
 def options(parser):
     coordinate_pyramid.options(parser)
     parser.add_argument('--uniform-edges', action='store_true')
     parser.add_argument('--blind-skip', action='store_true')
+    parser.add_argument('--preclamp-i-weight', type=float,
+                        help='Smooth L1 weight on brightness before RGB decoding (off by default)')
 
 
 def configure(model, config):
     coordinate_pyramid.configure(model, config)
+    weight = config.get('preclamp_i_weight')
+    if weight is not None and (not math.isfinite(weight) or weight < 0):
+        raise ValueError('--preclamp-i-weight must be finite and nonnegative')
     model.uniform_edges = config['uniform_edges']
     model.blind_skip = config['blind_skip']
 
 
 if __name__ == '__main__':
-    run('bg', AgreementCIDNet, options, configure, (*coordinate_pyramid.CONFIG_KEYS, 'uniform_edges', 'blind_skip'),
-        backward=ay.backward, dataset=ay.ContextCrops)
+    run('bg', AgreementCIDNet, options, configure,
+        (*coordinate_pyramid.CONFIG_KEYS, 'uniform_edges', 'blind_skip', 'preclamp_i_weight'),
+        backward=backward, dataset=ay.ContextCrops)
