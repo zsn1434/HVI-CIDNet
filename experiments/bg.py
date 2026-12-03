@@ -86,13 +86,17 @@ class AgreementCIDNet(coordinate_pyramid.CoordinatePyramid):
                               light_res.abs().mean(1, keepdim=True)), 1)
         return self.skip_weight(evidence)
 
+    def refine_skip(self, shallow, fused, disagreement, *extra):
+        return fused
+
     def up_to_half(self, hv, light, skip):
         hv_skip, light_skip, mean, disagreement, *extra = skip
         if self.decoder_enabled:
             prior = self.prior(torch.cat((hv, light), 1))
             shallow = torch.cat((hv_skip, light_skip), 1)
             keep = self.skip_logits(shallow, prior, mean, disagreement, *extra).sigmoid()
-            hv_skip, light_skip = (prior + keep * (shallow - prior)).chunk(2, 1)
+            fused = prior + keep * (shallow - prior)
+            hv_skip, light_skip = self.refine_skip(shallow, fused, disagreement, *extra).chunk(2, 1)
         return super().up_to_half(hv, light, (hv_skip, light_skip))
 
 
