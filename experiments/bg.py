@@ -45,25 +45,30 @@ def diffuse(features, weights):
     return features + 0.24 * flow
 
 
-class AgreementCIDNet(coordinate_pyramid.CoordinatePyramid):
+class PropagationCIDNet(coordinate_pyramid.CoordinatePyramid):
     def __init__(self):
         super().__init__()
         self.edge_scale = nn.Parameter(torch.tensor([10., 4., 4.]).view(1, 3, 1, 1))
         self.uniform_edges = False
-        self.blind_skip = False
-        self.coarse_enabled = True
-        self.fine_enabled = True
         self.analysis = nn.Sequential(conv(144, 80), nn.SiLU(), conv(80, 80, 3))
         self.propagated = conv(80, 144)
-        self.prior = nn.Sequential(conv(144, 72, 3), nn.SiLU(), conv(72, 72 * 4), nn.PixelShuffle(2))
-        self.skip_weight = nn.Sequential(conv(8, 32, 3), nn.SiLU(), nn.Conv2d(32, 72, 1))
-        nn.init.constant_(self.skip_weight[-1].bias, 1.)
 
     def half_evidence(self, rgb, beta):
         return complementary_views(rgb, beta)
 
     def propagation_weights(self, a, b, *extra):
         return conductance(F.avg_pool2d(a, 2), F.avg_pool2d(b, 2), F.softplus(self.edge_scale))
+
+
+class AgreementCIDNet(PropagationCIDNet):
+    def __init__(self):
+        super().__init__()
+        self.blind_skip = False
+        self.coarse_enabled = True
+        self.fine_enabled = True
+        self.prior = nn.Sequential(conv(144, 72, 3), nn.SiLU(), conv(72, 72 * 4), nn.PixelShuffle(2))
+        self.skip_weight = nn.Sequential(conv(8, 32, 3), nn.SiLU(), nn.Conv2d(32, 72, 1))
+        nn.init.constant_(self.skip_weight[-1].bias, 1.)
 
     def half_to_quarter(self, hv, light, guide):
         a, b, *extra = self.half_evidence(*guide)
