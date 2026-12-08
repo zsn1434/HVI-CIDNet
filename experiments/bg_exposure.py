@@ -89,6 +89,10 @@ class ExposureCIDNet(bg.PropagationCIDNet):
         self.coarse_strength = nn.Parameter(torch.tensor(-1.))
 
     def half_to_quarter(self, hv, light, guide):
+        deep_hv, deep_light, (skip, logits, _) = self._encode_exposure(hv, light, guide)
+        return deep_hv, deep_light, (skip, logits)
+
+    def _encode_exposure(self, hv, light, guide):
         a, b = self.half_evidence(*guide)
         half_logits, quarter_logits = self.affinity(hv, light, a, b, directional_evidence(*guide))
         half_weights = tuple(logits.sigmoid() for logits in half_logits)
@@ -102,17 +106,23 @@ class ExposureCIDNet(bg.PropagationCIDNet):
         update_hv, _ = self.propagated(propagate_twice(features, edge_weights)).chunk(2, 1)
         _, update_light = self.propagated(propagate_twice(features, light_weights)).chunk(2, 1)
         # The standard CIDNet skip uses the original half-resolution features.
-        return deep_hv + update_hv, deep_light + update_light, ((hv, light), (half_logits, quarter_logits))
+        return deep_hv + update_hv, deep_light + update_light, ((hv, light), (half_logits, quarter_logits), light_weights)
 
     def restoration_state(self, hvi, hv, light, half_skip, full_skip):
         skip, (half_logits, _) = half_skip
+        proposal, coarse, fine = self._corrections(hvi, hv, light, skip, full_skip, half_logits)
+        return hvi + ((proposal + coarse) + fine)
+
+    def _corrections(self, hvi, hv, light, skip, full_skip, half_logits):
         proposal = self.proposal(hv, light, skip, full_skip)
         coarse = self.coarse(F.avg_pool2d(torch.cat((hvi, proposal), 1), 2))
         coarse_chroma, coarse_light = resize(coarse, hvi.shape[-2:]).split((2, 1), 1)
         guided_light = guided_upsample(coarse[:, 2:], tuple(logits.sigmoid() for logits in half_logits))
         coarse_light = coarse_light.lerp(guided_light, self.coarse_strength.sigmoid())
-        updated = proposal + torch.cat((coarse_chroma, coarse_light), 1)
-        return hvi + (updated + self.fine(torch.cat((hvi, updated), 1)))
+        coarse = torch.cat((coarse_chroma, coarse_light), 1)
+        updated = proposal + coarse
+        fine = self.fine(torch.cat((hvi, updated), 1))
+        return proposal, coarse, fine
 
 
 def affinity_loss(logits_by_scale, correction, temperature):
