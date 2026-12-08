@@ -12,6 +12,9 @@ from experiments.af_backbone import conv, resize
 from experiments.bg_upgrade import directional_evidence
 from experiments.runner import main
 
+ABLATIONS = ('fixed_max', 'shared_beta', 'mean_views', 'no_encoder_sharing',
+             'bilinear', 'coarse_only', 'fine_only')
+
 
 def neighboring_pairs(tensor):
     return ((tensor[..., :-1], tensor[..., 1:]),
@@ -87,42 +90,56 @@ class ExposureCIDNet(bg.PropagationCIDNet):
         self.half_strength = nn.Parameter(torch.tensor(-2.))
         self.quarter_strength = nn.Parameter(torch.tensor(-1.))
         self.coarse_strength = nn.Parameter(torch.tensor(-1.))
+        self.ablation = None
+
+    def beta(self, small):
+        if self.ablation == 'fixed_max':
+            # Keep the adaptive HVI implementation and change only the coordinate.
+            return small.new_zeros(())
+        return super().beta(small)
 
     def half_to_quarter(self, hv, light, guide):
-        deep_hv, deep_light, (skip, logits, _) = self._encode_exposure(hv, light, guide)
-        return deep_hv, deep_light, (skip, logits)
-
-    def _encode_exposure(self, hv, light, guide):
         a, b = self.half_evidence(*guide)
+        if self.ablation == 'mean_views':
+            a = b = (a + b) * 0.5
         half_logits, quarter_logits = self.affinity(hv, light, a, b, directional_evidence(*guide))
-        half_weights = tuple(logits.sigmoid() for logits in half_logits)
-        updated_light = light.lerp(bg.diffuse(light, half_weights), self.half_strength.sigmoid())
+        use_encoder_sharing = self.ablation != 'no_encoder_sharing'
+        updated_light = light
+        if use_encoder_sharing:
+            half_weights = tuple(logits.sigmoid() for logits in half_logits)
+            updated_light = light.lerp(bg.diffuse(light, half_weights), self.half_strength.sigmoid())
         deep_hv, deep_light, _ = self.down_to_quarter(hv, updated_light)
 
         edge_weights = self.propagation_weights(a, b)
-        light_weights = tuple(edge.lerp(logits.sigmoid(), self.quarter_strength.sigmoid())
-                              for edge, logits in zip(edge_weights, quarter_logits))
         features = self.analysis(torch.cat((deep_hv, deep_light), 1))
-        update_hv, _ = self.propagated(propagate_twice(features, edge_weights)).chunk(2, 1)
-        _, update_light = self.propagated(propagate_twice(features, light_weights)).chunk(2, 1)
+        update_hv, update_light = self.propagated(propagate_twice(features, edge_weights)).chunk(2, 1)
+        if use_encoder_sharing:
+            light_weights = tuple(edge.lerp(logits.sigmoid(), self.quarter_strength.sigmoid())
+                                  for edge, logits in zip(edge_weights, quarter_logits))
+            _, update_light = self.propagated(propagate_twice(features, light_weights)).chunk(2, 1)
         # The standard CIDNet skip uses the original half-resolution features.
-        return deep_hv + update_hv, deep_light + update_light, ((hv, light), (half_logits, quarter_logits), light_weights)
+        return deep_hv + update_hv, deep_light + update_light, ((hv, light), (half_logits, quarter_logits))
 
     def restoration_state(self, hvi, hv, light, half_skip, full_skip):
-        skip, (half_logits, _) = half_skip
-        proposal, coarse, fine = self._corrections(hvi, hv, light, skip, full_skip, half_logits)
-        return hvi + ((proposal + coarse) + fine)
+        state, _ = self.restore_with_proposal(hvi, hv, light, half_skip, full_skip)
+        return state
 
-    def _corrections(self, hvi, hv, light, skip, full_skip, half_logits):
+    def restore_with_proposal(self, hvi, hv, light, half_skip, full_skip):
+        skip, (half_logits, _) = half_skip
         proposal = self.proposal(hv, light, skip, full_skip)
-        coarse = self.coarse(F.avg_pool2d(torch.cat((hvi, proposal), 1), 2))
-        coarse_chroma, coarse_light = resize(coarse, hvi.shape[-2:]).split((2, 1), 1)
-        guided_light = guided_upsample(coarse[:, 2:], tuple(logits.sigmoid() for logits in half_logits))
-        coarse_light = coarse_light.lerp(guided_light, self.coarse_strength.sigmoid())
-        coarse = torch.cat((coarse_chroma, coarse_light), 1)
-        updated = proposal + coarse
-        fine = self.fine(torch.cat((hvi, updated), 1))
-        return proposal, coarse, fine
+        updated = proposal
+        if self.ablation != 'fine_only':
+            coarse = self.coarse(F.avg_pool2d(torch.cat((hvi, proposal), 1), 2))
+            coarse_full = resize(coarse, hvi.shape[-2:])
+            if self.ablation != 'bilinear':
+                guided_light = guided_upsample(coarse[:, 2:], tuple(logits.sigmoid() for logits in half_logits))
+                coarse_chroma, coarse_light = coarse_full.split((2, 1), 1)
+                coarse_light = coarse_light.lerp(guided_light, self.coarse_strength.sigmoid())
+                coarse_full = torch.cat((coarse_chroma, coarse_light), 1)
+            updated = proposal + coarse_full
+        if self.ablation != 'coarse_only':
+            updated = updated + self.fine(torch.cat((hvi, updated), 1))
+        return hvi + updated, proposal
 
 
 def affinity_loss(logits_by_scale, correction, temperature):
@@ -136,9 +153,12 @@ def affinity_loss(logits_by_scale, correction, temperature):
 
 
 class ExposureTraining:
+    def __init__(self):
+        self.teacher = None
+
     def dataset(self, args):
         if args.teacher_bg is None:
-            raise ValueError('Training and resume require --teacher-bg with the reference BG checkpoint')
+            return ay.ContextCrops(args)
         self.teacher = bg.AgreementCIDNet()
         digest = hashlib.sha256()
         with args.teacher_bg.open('rb') as stream:
@@ -149,7 +169,8 @@ class ExposureTraining:
         if checkpoint.get('variant') != 'bg':
             raise ValueError('--teacher-bg expects a checkpoint from experiments.bg')
         self.teacher.load_state_dict(checkpoint['model'])
-        config = dict(beta_mode='image', ay_encoder=False, ay_decoder=False, uniform_edges=False, blind_skip=False)
+        config = {'beta_mode': 'image', 'ay_encoder': False, 'ay_decoder': False,
+                  'uniform_edges': False, 'blind_skip': False}
         config.update(checkpoint.get('config', {}))
         bg.configure(self.teacher, config)
         self.teacher.to(args.device).requires_grad_(False).eval()
@@ -157,7 +178,7 @@ class ExposureTraining:
         return ay.ContextCrops(args)
 
     def initialize(self, model, args):
-        if not args.init:
+        if self.teacher is not None and not args.init:
             model.load_state_dict(self.teacher.state_dict(), strict=False)
 
     @torch.no_grad()
@@ -171,21 +192,35 @@ class ExposureTraining:
         hvi, stem, beta, rgb = model.input_features(low, small)
         stages = model.encode_stages(hvi, stem, skip_guide=(rgb, beta))
         _, logits_by_scale = stages[3]
-        state = model.restoration_state(*stages)
+        state, proposal = model.restore_with_proposal(*stages)
         loss = sum(objective(model, model.decode_color(state, beta), target))
-        correction = self.required_correction(low, small, target)
+        target_light = bg.intensity(target, beta.detach())
+        if self.teacher is None:
+            proposal_light = (hvi[:, 2:] + proposal[:, 2:]).detach()
+            correction = target_light - proposal_light
+        else:
+            correction = self.required_correction(low, small, target)
         loss = loss + args.affinity_weight * affinity_loss(logits_by_scale, correction, args.affinity_temperature)
+        region_weight = args.region_mean_weight
+        if region_weight is None:
+            region_weight = 0.1 if self.teacher is None else 0.
+        if region_weight:
+            predicted_mean = F.avg_pool2d(state[:, 2:], 4)
+            target_mean = F.avg_pool2d(target_light, 4)
+            loss = loss + region_weight * F.smooth_l1_loss(predicted_mean, target_mean, beta=0.05)
         if args.preclamp_i_weight:
-            target_light = bg.intensity(target, beta.detach())
             loss = loss + args.preclamp_i_weight * F.smooth_l1_loss(state[:, 2:], target_light)
         loss.backward()
         return loss.detach()
 
 
 def options(parser):
-    parser.add_argument('--teacher-bg', type=Path, help='Frozen BG reference and default warm-start checkpoint')
+    parser.add_argument('--teacher-bg', type=Path, help='Optional frozen BG reference and warm-start checkpoint')
+    parser.add_argument('--ablation', choices=ABLATIONS, help='Run one architectural ablation')
     parser.add_argument('--affinity-weight', type=float, default=0.01)
     parser.add_argument('--affinity-temperature', type=float, default=0.05)
+    parser.add_argument('--region-mean-weight', type=float,
+                        help='4x4 mean intensity loss weight (default: 0.1 without a teacher, 0 with one)')
     parser.add_argument('--preclamp-i-weight', type=float, default=0.)
 
 
@@ -193,12 +228,17 @@ def validate_config(model, config):
     for key in ('affinity_weight', 'affinity_temperature'):
         if not math.isfinite(config[key]) or config[key] <= 0:
             raise ValueError(f'{key} must be finite and positive')
-    if not math.isfinite(config['preclamp_i_weight']) or config['preclamp_i_weight'] < 0:
-        raise ValueError('preclamp_i_weight must be finite and nonnegative')
+    for key in ('region_mean_weight', 'preclamp_i_weight'):
+        value = config.get(key)
+        if value is not None and (not math.isfinite(value) or value < 0):
+            raise ValueError(f'{key} must be finite and nonnegative')
+    model.ablation = config.get('ablation')
+    model.beta_mode = 'shared' if model.ablation == 'shared_beta' else 'image'
 
 
 if __name__ == '__main__':
     training = ExposureTraining()
     main('bg_exposure', ExposureCIDNet, training.backward, options, configure=validate_config,
-         resume_keys=('teacher_sha256', 'affinity_weight', 'affinity_temperature', 'preclamp_i_weight'),
+         resume_keys=('teacher_sha256', 'affinity_weight', 'affinity_temperature', 'preclamp_i_weight',
+                      'ablation', 'region_mean_weight'),
          train_dataset=training.dataset, prepare_train=training.initialize)

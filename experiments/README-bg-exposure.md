@@ -8,29 +8,42 @@
 2. **双尺度编码传播。** 共享权重网络读取传播前的 I/HV 特征、A/B 的均值和差异、以及横纵方向响应。在半分辨率用 32 通道保留局部变化，在四分之一分辨率用 64 通道汇聚上下文，再将上下文回送到细尺度。两层分别为横向和纵向相邻位置预测补光共享权重。I 路在 `1/2` 小幅传播一步，在 `1/4` 结合原 BG 的共同边缘权重继续传播两步。HV 路的 `1/4` 更新仍使用共同边缘权重。`1/2` 跳连直接传递传播前的浅层特征，使用 CIDNet 原有的解码融合。
 3. **粗细残差校正。** 粗头继续在 `1/2` 预测三通道 HVI 补偿。HV 用双线性插值，I 将普通双线性结果与共享权重重加权的结果混合。重加权同时考虑插值距离和候选邻居与当前位置之间的共享关系。细头在原分辨率读低光 HVI 和粗校正后的残差，再修正亮度和色度。
 
-训练时，冻结原 BG 并取它**粗细头之前**的 HVI 亮度。用参考 BG 的同一个逐图 β 计算 GT 亮度，两者相减得到剩余补光量。在两个尺度分别求局部均值。相邻区域剩余补光量为 `r_p` 和 `r_q` 时，共享目标为 `exp(-abs(r_p-r_q)/τ)`，默认 `τ=0.05`。用软标签对两个尺度的横纵共享权重做二元交叉熵监督，默认权重 `0.01`。验证、测试和部署只加载新模型 checkpoint。
+从随机初始化训练时，使用当前主干**粗细校正之前**的 HVI 亮度。用同一个 β 计算 GT 亮度，两者相减得到剩余补光量。生成标签时对主干初稿和 β 停止梯度。在两个尺度分别求局部均值。相邻区域的剩余补光量为 `r_p` 和 `r_q` 时，共享目标为 `exp(-abs(r_p-r_q)/τ)`，默认 `τ=0.05`。两个尺度的横纵共享权重使用二元交叉熵监督，默认损失权重为 `0.01`。最终输出使用 4×4 均值 I 的 Smooth L1 监督，默认损失权重为 `0.1`。
 
-## LOLv2-Real 训练与评测
+## LOLv2-Real 消融
 
-从仓库根目录运行。`BG_REFERENCE` 指向与你的数据集对应、由 `experiments.bg` 训练产生的 `best.pt` 或 `latest.pt`。它提供冻结参考，也默认用于初始化新模型中能匹配的参数。两种数据目录命名均可使用，即 `Low/Normal` 或 `low/high`。
+每组相对完整模型只切换下表的一项。所有组从随机初始化开始，使用相同的训练划分、损失、预算和种子。
+
+| 组名 | 改动 | 检验内容 |
+|---|---|---|
+| `full` | 完整模型 | 完整流程的效果 |
+| `fixed_max` | 固定 β=0，沿用同一套 HVI 正逆变换实现 | 自适应坐标相对 maxRGB 的作用 |
+| `shared_beta` | 全部图像共用一个可学习的 β | 根据图像内容逐图选择 β 的作用 |
+| `mean_views` | 两份对角观测都替换成观测均值 `(A+B)/2`，保留横纵方向线索 | 在方向线索已提供的条件下，分开保留两份读数的作用 |
+| `no_encoder_sharing` | 关闭 1/2 学习传播，1/4 使用原 BG 的共同边缘传播。共享权重和粗亮度引导上采样继续训练 | 补光共享关系用于编码的作用 |
+| `bilinear` | 粗亮度图改用普通双线性上采样，保留粗头、编码传播和细头 | 共享权重引导粗补光分配的作用 |
+| `coarse_only` | 保留粗头及其引导上采样，关闭全分辨率细头 | 细校正的作用 |
+| `fine_only`（可选） | 跳过粗头，细头直接读取原始 HVI 和主干初稿残差 | 粗校正的作用 |
+
+从仓库根目录运行。将 `REAL` 指向含有 `Train`、`Val`、`Test` 的 LOLv2-Real 目录。划分内支持配对的 `Low/Normal` 或 `low/high`。脚本默认依次执行前七组，预算为 1500 轮、400×400 裁剪、batch 8、学习率 1e−4、种子 42，每 10 轮验证一次。
 
 ```bash
 REAL=./datasets/LOLv2/Real_captured
-BG_REFERENCE=./results/real_current/bg/best.pt
-OUT=./results/real_current/bg_exposure
+OUT=./results/real_current/bg_exposure_ablation
 
-python -m experiments.bg_exposure train \
-  --train-dir "$REAL/Train" --val-dir "$REAL/Val" --out "$OUT" \
-  --teacher-bg "$BG_REFERENCE" --epochs 150 --eval-every 10 --seed 42 \
-  --crop 400 --batch-size 8 --lr 0.0001 \
-  --l1-weight 0 --ssim-weight 0 --edge-weight 0 \
-  --hvi-weight 1 --perceptual-weight 0.01 --eval-protocol lolv2-real
+bash experiments/run_bg_exposure_real_ablation.sh train "$REAL" "$OUT"
+bash experiments/run_bg_exposure_real_ablation.sh eval "$REAL" "$OUT"
 
-python -m experiments.bg_exposure eval \
-  --checkpoint "$OUT/best.pt" --val-dir "$REAL/Test" \
-  --eval-protocol lolv2-real --lpips
+# Train a selected group or resume its latest checkpoint.
+bash experiments/run_bg_exposure_real_ablation.sh train "$REAL" "$OUT" fine_only
+bash experiments/run_bg_exposure_real_ablation.sh resume "$REAL" "$OUT" bilinear
+bash experiments/run_bg_exposure_real_ablation.sh eval "$REAL" "$OUT" full bilinear fine_only
 ```
 
-150 轮是从已有 BG 热启动的示例预算。Val PSNR 决定 `best.pt`，`latest.pt` 用于续训。续训时在原训练命令加 `--resume` 并传入同一份参考权重；训练器会对照参考文件的 SHA-256。`lolv2-real` 在验证和测试中应用内部 `α=0.8`，上面的命令关闭 GT-Mean。`--preclamp-i-weight` 保留亮度截断前的 Smooth L1 监督选项，默认关闭。
+验证集 PSNR 决定 `best.pt`，`latest.pt` 用于续训。Test 统一使用 `lolv2-real` 的内部 `α=0.8`，关闭 GT-Mean，报告 PSNR、SSIM 和 LPIPS。可设置 `BG_SEED` 重复整组实验，每颗种子使用独立输出目录。脚本还接受 `BG_PYTHON`、`BG_CROP`、`BG_BATCH_SIZE`、`BG_EPOCHS`、`BG_EVAL_EVERY` 和 `BG_WORKERS`。续训使用该组原来的设置。
 
-迁移到 LOLv1 或 LOLv2-Syn 时，将冻结参考换成相应数据集的 BG checkpoint，并使用[各数据集原有训练与评测配置](README.md#当前-lol-训练与评测配置)。
+直接调用 `python -m experiments.bg_exposure train` 时，用 `--ablation <组名>` 选择变体。完整组省略该选项。评测从 checkpoint 读取组别。
+
+## 原有 BG 参考训练
+
+`--teacher-bg /path/to/bg/best.pt` 可用于已有的参考训练。该参数使用冻结 BG 生成共享标签，并加载可匹配的权重作为初始化。参考训练默认区域均值损失为 0。续训沿用同一个参考文件及原训练参数，训练器通过 SHA-256 核对参考文件。`--preclamp-i-weight` 控制额外的逐像素截断前 I 损失，默认关闭。
