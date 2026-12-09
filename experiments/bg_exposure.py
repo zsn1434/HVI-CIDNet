@@ -13,7 +13,7 @@ from experiments.bg_upgrade import directional_evidence
 from experiments.runner import main
 
 ABLATIONS = ('fixed_max', 'shared_beta', 'mean_views', 'no_encoder_sharing',
-             'bilinear', 'coarse_only', 'fine_only')
+             'bilinear', 'coarse_only', 'fine_only', 'no_heads', 'no_observations', 'no_beta')
 
 
 def neighboring_pairs(tensor):
@@ -98,7 +98,17 @@ class ExposureCIDNet(bg.PropagationCIDNet):
             return small.new_zeros(())
         return super().beta(small)
 
+    def input_features(self, rgb, small=None):
+        if self.beta_mode == 'max' and small is None:
+            # Native HVI needs no thumbnail. AY supplies a zero coordinate for the observation API.
+            small = rgb
+        return super().input_features(rgb, small)
+
     def half_to_quarter(self, hv, light, guide):
+        if self.ablation == 'no_observations':
+            deep_hv, deep_light, skip = self.down_to_quarter(hv, light)
+            return deep_hv, deep_light, (skip, None)
+
         a, b = self.half_evidence(*guide)
         if self.ablation == 'mean_views':
             a = b = (a + b) * 0.5
@@ -125,13 +135,17 @@ class ExposureCIDNet(bg.PropagationCIDNet):
         return state
 
     def restore_with_proposal(self, hvi, hv, light, half_skip, full_skip):
-        skip, (half_logits, _) = half_skip
+        skip, logits_by_scale = half_skip
         proposal = self.proposal(hv, light, skip, full_skip)
+        if self.ablation == 'no_heads':
+            return hvi + proposal, proposal
+
         updated = proposal
         if self.ablation != 'fine_only':
             coarse = self.coarse(F.avg_pool2d(torch.cat((hvi, proposal), 1), 2))
             coarse_full = resize(coarse, hvi.shape[-2:])
-            if self.ablation != 'bilinear':
+            if logits_by_scale is not None and self.ablation != 'bilinear':
+                half_logits, _ = logits_by_scale
                 guided_light = guided_upsample(coarse[:, 2:], tuple(logits.sigmoid() for logits in half_logits))
                 coarse_chroma, coarse_light = coarse_full.split((2, 1), 1)
                 coarse_light = coarse_light.lerp(guided_light, self.coarse_strength.sigmoid())
@@ -195,12 +209,13 @@ class ExposureTraining:
         state, proposal = model.restore_with_proposal(*stages)
         loss = sum(objective(model, model.decode_color(state, beta), target))
         target_light = bg.intensity(target, beta.detach())
-        if self.teacher is None:
-            proposal_light = (hvi[:, 2:] + proposal[:, 2:]).detach()
-            correction = target_light - proposal_light
-        else:
-            correction = self.required_correction(low, small, target)
-        loss = loss + args.affinity_weight * affinity_loss(logits_by_scale, correction, args.affinity_temperature)
+        if logits_by_scale is not None:
+            if self.teacher is None:
+                proposal_light = (hvi[:, 2:] + proposal[:, 2:]).detach()
+                correction = target_light - proposal_light
+            else:
+                correction = self.required_correction(low, small, target)
+            loss = loss + args.affinity_weight * affinity_loss(logits_by_scale, correction, args.affinity_temperature)
         region_weight = args.region_mean_weight
         if region_weight is None:
             region_weight = 0.1 if self.teacher is None else 0.
@@ -233,7 +248,7 @@ def validate_config(model, config):
         if value is not None and (not math.isfinite(value) or value < 0):
             raise ValueError(f'{key} must be finite and nonnegative')
     model.ablation = config.get('ablation')
-    model.beta_mode = 'shared' if model.ablation == 'shared_beta' else 'image'
+    model.beta_mode = {'shared_beta': 'shared', 'no_beta': 'max'}.get(model.ablation, 'image')
 
 
 if __name__ == '__main__':

@@ -1,11 +1,17 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
 import torch.nn.functional as F
 
 from experiments import bg
-from experiments.bg_exposure import ExposureCIDNet, guided_upsample, validate_config
+from experiments.bg_exposure import (
+    ExposureCIDNet,
+    ExposureTraining,
+    guided_upsample,
+    validate_config,
+)
 
 
 class ExposurePropagationTest(unittest.TestCase):
@@ -29,6 +35,8 @@ class ExposurePropagationTest(unittest.TestCase):
             'bilinear': (1, 0, 1),
             'coarse_only': (1, 1, 0),
             'fine_only': (0, 0, 1),
+            'no_heads': (0, 0, 0),
+            'no_observations': (1, 0, 1),
         }.items():
             with (self.subTest(group=group), torch.inference_mode(),
                   patch.object(model.coarse, 'forward', wraps=model.coarse.forward) as coarse,
@@ -37,6 +45,42 @@ class ExposurePropagationTest(unittest.TestCase):
                 model.ablation = group
                 self.assertEqual(model(low).shape, low.shape)
                 self.assertEqual((coarse.call_count, guided.call_count, fine.call_count), calls)
+
+    def test_no_beta_uses_native_hvi_without_the_predictor(self):
+        model = ExposureCIDNet().eval()
+        config = {'affinity_weight': 0.01, 'affinity_temperature': 0.05, 'ablation': 'no_beta'}
+        validate_config(model, config)
+        low = torch.rand(1, 3, 24, 32) * 0.2
+        with (torch.inference_mode(),
+              patch.object(model.beta_features, 'forward', side_effect=AssertionError),
+              patch.object(model, 'rgb_ray', side_effect=AssertionError),
+              patch('experiments.ay.thumbnail', side_effect=AssertionError)):
+            hvi, _, beta, _ = model.input_features(low)
+            torch.testing.assert_close(hvi, model.trans.HVIT(low), atol=0, rtol=0)
+            self.assertEqual(beta.item(), 0)
+            torch.testing.assert_close(model.decode_color(hvi, beta), model.trans.PHVIT(hvi), atol=0, rtol=0)
+            self.assertEqual(model(low).shape, low.shape)
+
+    def test_no_observations_trains_without_observation_or_guidance_computation(self):
+        model = ExposureCIDNet()
+        model.ablation = 'no_observations'
+        args = SimpleNamespace(affinity_weight=0.01, affinity_temperature=0.05,
+                               region_mean_weight=0.1, preclamp_i_weight=0.)
+        low = torch.rand(1, 3, 24, 32) * 0.2
+        target = low * 2 + 0.1
+        small = torch.rand(1, 3, 32, 32)
+        with (patch.object(model, 'half_evidence', side_effect=AssertionError),
+              patch.object(model, 'propagation_weights', side_effect=AssertionError),
+              patch.object(model.affinity, 'forward', side_effect=AssertionError),
+              patch.object(bg, 'diffuse', side_effect=AssertionError),
+              patch('experiments.bg_exposure.directional_evidence', side_effect=AssertionError),
+              patch('experiments.bg_exposure.guided_upsample', side_effect=AssertionError),
+              patch('experiments.bg_exposure.affinity_loss', side_effect=AssertionError)):
+            loss = ExposureTraining().backward(model, low, small, target,
+                                               lambda _, pred, gt: (F.l1_loss(pred, gt),), args)
+        self.assertTrue(torch.isfinite(loss))
+        self.assertIsNotNone(model.coarse[-1].weight.grad)
+        self.assertIsNotNone(model.fine[-1].weight.grad)
 
     def test_observation_and_encoder_ablations_keep_the_sharing_network(self):
         model = ExposureCIDNet().eval()

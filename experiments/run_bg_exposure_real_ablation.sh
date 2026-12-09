@@ -6,7 +6,8 @@ usage() {
 Usage: bash experiments/run_bg_exposure_real_ablation.sh {train|resume|eval} REAL_DIR OUT_DIR [GROUP ...]
 
 Default groups: full fixed_max shared_beta mean_views no_encoder_sharing bilinear coarse_only
-Optional group: fine_only
+Full module removals: no_heads no_observations no_beta
+Optional detail group: fine_only
 HELP
 }
 
@@ -41,7 +42,7 @@ if (( $# == 0 )); then
 fi
 for group; do
   case "$group" in
-    full|fixed_max|shared_beta|mean_views|no_encoder_sharing|bilinear|coarse_only|fine_only) ;;
+    full|fixed_max|shared_beta|mean_views|no_encoder_sharing|bilinear|coarse_only|fine_only|no_heads|no_observations|no_beta) ;;
     *) printf 'Unknown BG Exposure group: %s\n' "$group" >&2; exit 2 ;;
   esac
   if [[ "$action" == eval && ! -f "$out/$group/best.pt" ]]; then

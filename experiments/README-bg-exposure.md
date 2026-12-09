@@ -12,12 +12,25 @@
 
 ## LOLv2-Real 消融
 
-每组相对完整模型只切换下表的一项。所有组从随机初始化开始，使用相同的训练划分、损失、预算和种子。
+每组从完整模型出发，只改变该行所述模块。所有组从随机初始化开始，使用相同的训练划分、基础损失、预算和种子。
+
+### 整模块消融
+
+| 组名 | 改动 | 保留的部分 |
+|---|---|---|
+| `full` | 完整模型 | 全部模块 |
+| `no_heads` | 同时旁路 CRC、FRC 和粗头的上采样，直接用低光 HVI 加主干预测的残差出图 | 逐图 β、互补观测和编码传播 |
+| `no_observations` | 整体旁路互补观测分支，停止计算 A/B、横纵方向线索、边权和共享权重，跳过相应的 1/2 与 1/4 传播及亲和监督。粗头使用普通双线性上采样 | 逐图 β、CIDNet 主干与普通跳连、粗细头 |
+| `no_beta` | 旁路逐图 β 预测器，使用原版 HVI 正逆变换和 maxRGB 亮度。观测和亮度监督使用同一固定坐标 | 互补观测、双尺度传播和引导粗细校正 |
+
+这四组适合放在消融主表。各组保留相同的参数布局，以便用同一种子初始化公共层。被旁路的模块在该变体的前向中不运行。整模块消融里只有 `no_observations` 跳过邻域亲和损失，因为该分支没有输出共享权重。
+
+### 局部对照
 
 | 组名 | 改动 | 检验内容 |
 |---|---|---|
 | `full` | 完整模型 | 完整流程的效果 |
-| `fixed_max` | 固定 β=0，沿用同一套 HVI 正逆变换实现 | 自适应坐标相对 maxRGB 的作用 |
+| `fixed_max` | 固定 β=0，沿用 AY 的自适应正逆变换实现 | 在相同正逆变换代码路径下比较亮度坐标 |
 | `shared_beta` | 全部图像共用一个可学习的 β | 根据图像内容逐图选择 β 的作用 |
 | `mean_views` | 两份对角观测都替换成观测均值 `(A+B)/2`，保留横纵方向线索 | 在方向线索已提供的条件下，分开保留两份读数的作用 |
 | `no_encoder_sharing` | 关闭 1/2 学习传播，1/4 使用原 BG 的共同边缘传播。共享权重和粗亮度引导上采样继续训练 | 补光共享关系用于编码的作用 |
@@ -25,16 +38,19 @@
 | `coarse_only` | 保留粗头及其引导上采样，关闭全分辨率细头 | 细校正的作用 |
 | `fine_only`（可选） | 跳过粗头，细头直接读取原始 HVI 和主干初稿残差 | 粗校正的作用 |
 
-从仓库根目录运行。将 `REAL` 指向含有 `Train`、`Val`、`Test` 的 LOLv2-Real 目录。划分内支持配对的 `Low/Normal` 或 `low/high`。脚本默认依次执行前七组，预算为 1500 轮、400×400 裁剪、batch 8、学习率 1e−4、种子 42，每 10 轮验证一次。
+从仓库根目录运行。将 `REAL` 指向含有 `Train`、`Val`、`Test` 的 LOLv2-Real 目录。划分内支持配对的 `Low/Normal` 或 `low/high`。默认预算为 1500 轮、400×400 裁剪、batch 8、学习率 1e−4、种子 42，每 10 轮验证一次。指定下列四个组名可运行整模块主表。
 
 ```bash
 REAL=./datasets/LOLv2/Real_captured
 OUT=./results/real_current/bg_exposure_ablation
 
-bash experiments/run_bg_exposure_real_ablation.sh train "$REAL" "$OUT"
-bash experiments/run_bg_exposure_real_ablation.sh eval "$REAL" "$OUT"
+bash experiments/run_bg_exposure_real_ablation.sh train "$REAL" "$OUT" full no_heads no_observations no_beta
+bash experiments/run_bg_exposure_real_ablation.sh eval "$REAL" "$OUT" full no_heads no_observations no_beta
+```
 
-# Train a selected group or resume its latest checkpoint.
+省略组名时，脚本执行原有的七组局部对照，包括完整组。已有同配方的 `full` checkpoint 时，可单独训练新增的三个组。按组续训或补充其他局部对照的用法如下。
+
+```bash
 bash experiments/run_bg_exposure_real_ablation.sh train "$REAL" "$OUT" fine_only
 bash experiments/run_bg_exposure_real_ablation.sh resume "$REAL" "$OUT" bilinear
 bash experiments/run_bg_exposure_real_ablation.sh eval "$REAL" "$OUT" full bilinear fine_only
