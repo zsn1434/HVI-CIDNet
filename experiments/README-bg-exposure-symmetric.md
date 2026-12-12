@@ -44,3 +44,7 @@ bash experiments/run_bg_exposure_symmetric_real_ablation.sh resume "$REAL" "$OUT
 按验证集 PSNR 选择 `best.pt`，在 Test 集统一报告 PSNR、SSIM 和 LPIPS。`lolv2-real` 使用内部 `α=0.8`，关闭 GT-Mean 和每张图的额外增益。可用 `BG_PYTHON`、`BG_SEED` 等环境变量选择解释器和种子。续训沿用该次训练的设置。
 
 直接用 `python -m experiments.bg_exposure_symmetric train` 时，可以通过 `--ablation <组名>` 选择消融。完整组省略该参数。旧的 `--encoder-only` 仍可独立检查解码更新，评测从 checkpoint 读取所用开关。
+
+## 字体边界可视化
+
+[字体边界推理对照](../examples/text-boundary/README.md)提供 17 组实验输入、参考图和原版 CIDNet 输出。用完整组 checkpoint 可生成同坐标的三联对比图。
