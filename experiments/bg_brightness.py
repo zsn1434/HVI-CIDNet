@@ -12,6 +12,8 @@ VARIANT = 'bg_brightness'
 ORDERS = (0.5, 1., 2., 3., 4.)
 BETA_MODES = ('image', 'shared', 'fixed')
 INTERPOLATIONS = ('arithmetic', 'geometric')
+RESUME_KEYS = ('interpolation', 'intensity_order', 'beta_mode', 'fixed_beta', 'ablation', 'encoder_only',
+               'affinity_weight', 'affinity_temperature', 'region_mean_weight', 'preclamp_i_weight')
 
 
 def interpolate_light(rgb, peak, beta, order, interpolation):
@@ -122,7 +124,5 @@ def evaluation_predictor(model, pairs, device, args):
 if __name__ == '__main__':
     training = bg_exposure.ExposureTraining()
     main(VARIANT, BrightnessCIDNet, training.backward, options, configure=configure,
-         resume_keys=('interpolation', 'intensity_order', 'beta_mode', 'fixed_beta', 'ablation', 'encoder_only',
-                      'affinity_weight', 'affinity_temperature', 'region_mean_weight', 'preclamp_i_weight'),
-         train_dataset=ay.ContextCrops, evaluation_predictor=evaluation_predictor,
+         resume_keys=RESUME_KEYS, train_dataset=ay.ContextCrops, evaluation_predictor=evaluation_predictor,
          init_variant=('bg_exposure_symmetric', bg_exposure_symmetric.SymmetricExposureCIDNet))

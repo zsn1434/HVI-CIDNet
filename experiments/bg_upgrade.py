@@ -16,12 +16,15 @@ class Guidance(NamedTuple):
     common_intensity: torch.Tensor | None
 
 
-def directional_evidence(rgb, beta, light_fn=bg.intensity):
-    coords = bg.coordinates(rgb, beta, light_fn)
-    phases = F.pixel_unshuffle(coords, 2).unflatten(1, (3, 4))
+def directional_pairs(coords):
+    phases = F.pixel_unshuffle(coords, 2).unflatten(1, (coords.shape[1], 4))
     tl, tr, bl, br = phases.unbind(2)
-    horizontal = bg.common_contrast(tr - tl, br - bl)
-    vertical = bg.common_contrast(bl - tl, br - tr)
+    return ((tr - tl, br - bl), (bl - tl, br - tr))
+
+
+def directional_evidence(rgb, beta, light_fn=bg.intensity):
+    horizontal, vertical = (bg.common_contrast(first, second)
+                            for first, second in directional_pairs(bg.coordinates(rgb, beta, light_fn)))
     return tuple(torch.cat((edge, F.avg_pool2d(edge, 3, 1, 1, count_include_pad=False)), 1)
                  for edge in (horizontal, vertical))
 

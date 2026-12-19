@@ -138,6 +138,16 @@ class ExposureCIDNet(bg.PropagationCIDNet):
         state, _ = self.restore_with_proposal(hvi, hv, light, half_skip, full_skip)
         return state
 
+    def upsample_coarse(self, coarse, size, logits_by_scale):
+        coarse_full = resize(coarse, size)
+        if logits_by_scale is None or self.ablation == 'bilinear':
+            return coarse_full
+        half_logits, _ = logits_by_scale
+        guided_light = guided_upsample(coarse[:, 2:], tuple(logits.sigmoid() for logits in half_logits))
+        coarse_chroma, coarse_light = coarse_full.split((2, 1), 1)
+        coarse_light = coarse_light.lerp(guided_light, self.coarse_strength.sigmoid())
+        return torch.cat((coarse_chroma, coarse_light), 1)
+
     def restore_with_proposal(self, hvi, hv, light, half_skip, full_skip):
         skip, logits_by_scale = half_skip
         proposal = self.proposal(hv, light, skip, full_skip)
@@ -147,14 +157,7 @@ class ExposureCIDNet(bg.PropagationCIDNet):
         updated = proposal
         if self.ablation != 'fine_only':
             coarse = self.coarse(F.avg_pool2d(torch.cat((hvi, proposal), 1), 2))
-            coarse_full = resize(coarse, hvi.shape[-2:])
-            if logits_by_scale is not None and self.ablation != 'bilinear':
-                half_logits, _ = logits_by_scale
-                guided_light = guided_upsample(coarse[:, 2:], tuple(logits.sigmoid() for logits in half_logits))
-                coarse_chroma, coarse_light = coarse_full.split((2, 1), 1)
-                coarse_light = coarse_light.lerp(guided_light, self.coarse_strength.sigmoid())
-                coarse_full = torch.cat((coarse_chroma, coarse_light), 1)
-            updated = proposal + coarse_full
+            updated = proposal + self.upsample_coarse(coarse, hvi.shape[-2:], logits_by_scale)
         if self.ablation != 'coarse_only':
             updated = updated + self.fine(torch.cat((hvi, updated), 1))
         return hvi + updated, proposal

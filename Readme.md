@@ -30,6 +30,8 @@ Previous Version: [You Only Need One Color Space: An Efficient Network for Low-l
 
 **BG 自适应亮度消融**在相同主干下比较算术插值、几何插值和广义幂平均。[训练命令、β 对照与区域诊断](experiments/README-bg-brightness.md)
 
+**BG 互补观测与粗细校正**用双观测分别指导块平均曝光与局部细节恢复，支持加性补光和对数增益对照。[训练和消融](experiments/README-bg-coarse-fine.md)
+
 **BG 升级**提供多尺度方向传播、I/HV 跳连可靠度、双观测粗亮度校正及三项合成的独立入口。[训练与评测](experiments/README-bg-upgrade.md)
 
 **BE** 用 AY 的亮度坐标改造 I/HV 双路降采样和两级解码交互。[主干改动、训练与消融](experiments/README-be.md)

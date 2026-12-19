@@ -2,6 +2,8 @@
 
 实验入口为 `python -m experiments.bg_brightness`。所有亮度消融使用同一套 `bg_exposure_symmetric` 主干、互补观测、粗细校正头和训练损失。现有 CIDNet、BG 和 BG Exposure 的入口继续使用各自的训练命令。比较亮度公式时，以同一主干的线性亮度组为归因基线。
 
+在所选亮度坐标上研究互补观测、区域曝光和局部细节的分工时，可使用独立的 `bg_coarse_fine` 入口。[粗细校正实验](README-bg-coarse-fine.md)
+
 令 $M=\max(R,G,B)$，$Y=0.299R+0.587G+0.114B$，$I_r=(0.299R^r+0.587G^r+0.114B^r)^{1/r}$。算术组使用 $I=(1-\beta)M+\beta I_r$，几何组使用 $I=M^{1-\beta}I_r^\beta$。每次训练固定通道权重和 $r$，默认逐图预测一个 $\beta$。
 
 | 组名 | 插值 | `--intensity-order` | β 设置 |
