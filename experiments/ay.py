@@ -37,12 +37,18 @@ class AdaptiveCoordinateCIDNet(AFBackbone):
     def radius(self, intensity):
         return (torch.sin(intensity.clamp(0, 1) * (math.pi / 2)) + 1e-8).pow(self.trans.density_k)
 
+    def encode_light(self, rgb, peak, beta):
+        return torch.lerp(peak, luma(rgb), beta)
+
+    def ray_scale(self, ray, beta):
+        return 1 - beta + beta * luma(ray)
+
     def encode_color(self, rgb, beta):
         original = self.trans.HVIT(rgb)
         if self.beta_mode == 'max':
             return original
         peak = original[:, 2:]
-        light = torch.lerp(peak, luma(rgb), beta)
+        light = self.encode_light(rgb, peak, beta)
         color = original[:, :2] * (self.radius(light) / self.radius(peak))
         return torch.cat((color, light), 1)
 
@@ -52,7 +58,7 @@ class AdaptiveCoordinateCIDNet(AFBackbone):
         light = state[:, 2:].clamp(0, 1)
         color = state[:, :2].clamp(-1, 1) / self.radius(light)
         ray = self.rgb_ray(color)
-        rgb = (light * ray / (1 - beta + beta * luma(ray)).clamp_min(1e-6)).clamp(0, 1)
+        rgb = (light * ray / self.ray_scale(ray, beta).clamp_min(1e-6)).clamp(0, 1)
         return rgb * self.trans.alpha if self.trans.gated2 else rgb
 
     def rgb_ray(self, color):

@@ -10,16 +10,16 @@ from experiments.af_backbone import conv, run
 from experiments.be import intensity
 
 
-def complementary_views(rgb, beta):
+def complementary_views(rgb, beta, light_fn=intensity):
     phases = F.pixel_unshuffle(rgb, 2).unflatten(1, (3, 4))
     a = (phases[:, :, 0] + phases[:, :, 3]) * 0.5
     b = (phases[:, :, 1] + phases[:, :, 2]) * 0.5
 
-    return coordinates(a, beta), coordinates(b, beta)
+    return coordinates(a, beta, light_fn), coordinates(b, beta, light_fn)
 
 
-def coordinates(rgb, beta):
-    return torch.cat((intensity(rgb, beta), rgb[:, :1] - rgb[:, 1:2], rgb[:, 2:] - rgb[:, 1:2]), 1)
+def coordinates(rgb, beta, light_fn=intensity):
+    return torch.cat((light_fn(rgb, beta), rgb[:, :1] - rgb[:, 1:2], rgb[:, 2:] - rgb[:, 1:2]), 1)
 
 
 def common_contrast(a, b):

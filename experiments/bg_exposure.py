@@ -104,6 +104,10 @@ class ExposureCIDNet(bg.PropagationCIDNet):
             small = rgb
         return super().input_features(rgb, small)
 
+    @staticmethod
+    def target_intensity(rgb, beta):
+        return bg.intensity(rgb, beta)
+
     def half_to_quarter(self, hv, light, guide):
         if self.ablation == 'no_observations':
             deep_hv, deep_light, skip = self.down_to_quarter(hv, light)
@@ -208,7 +212,7 @@ class ExposureTraining:
         _, logits_by_scale = stages[3]
         state, proposal = model.restore_with_proposal(*stages)
         loss = sum(objective(model, model.decode_color(state, beta), target))
-        target_light = bg.intensity(target, beta.detach())
+        target_light = model.target_intensity(target, beta.detach())
         if logits_by_scale is not None:
             if self.teacher is None:
                 proposal_light = (hvi[:, 2:] + proposal[:, 2:]).detach()

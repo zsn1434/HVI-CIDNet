@@ -39,13 +39,16 @@ class SymmetricExposureCIDNet(bg_exposure.ExposureCIDNet):
         self.decoder_strength = nn.Parameter(torch.tensor(-3.))
         self.encoder_only = False
 
+    def direction_features(self, rgb, beta):
+        return directional_evidence(rgb, beta)
+
     def half_to_quarter(self, hv, light, guide):
         if self.ablation == 'no_observations':
             deep_hv, deep_light, skip = self.down_to_quarter(hv, light)
             return deep_hv, deep_light, (DecoderGuide(skip, None), None)
 
         a, b = self.half_evidence(*guide)
-        half_logits, quarter_logits = self.affinity(hv, light, a, b, directional_evidence(*guide))
+        half_logits, quarter_logits = self.affinity(hv, light, a, b, self.direction_features(*guide))
         mix = self.intensity_mix.sigmoid()
         half_edges = bg.conductance(a, b, F.softplus(self.edge_scale))
         quarter_edges = self.propagation_weights(a, b)

@@ -16,8 +16,8 @@ class Guidance(NamedTuple):
     common_intensity: torch.Tensor | None
 
 
-def directional_evidence(rgb, beta):
-    coords = bg.coordinates(rgb, beta)
+def directional_evidence(rgb, beta, light_fn=bg.intensity):
+    coords = bg.coordinates(rgb, beta, light_fn)
     phases = F.pixel_unshuffle(coords, 2).unflatten(1, (3, 4))
     tl, tr, bl, br = phases.unbind(2)
     horizontal = bg.common_contrast(tr - tl, br - bl)
