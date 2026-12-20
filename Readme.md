@@ -28,6 +28,8 @@ Previous Version: [You Only Need One Color Space: An Efficient Network for Low-l
 
 **BG 双尺度补光共享**用双尺度权重同时指导编码端亮度传播和粗亮度校正。[结构、训练与评测](experiments/README-bg-exposure.md)
 
+**HVI 二次亮度**用训练集配对数据标定 3、6 或 9 个亮度系数，在原 CIDNet 主干上比较 MaxRGB、固定坐标、受限微调和从零学习。[训练和留一验证](experiments/README-hvi-quadratic.md)
+
 **BG 自适应亮度消融**在相同主干下比较算术插值、几何插值和广义幂平均。[训练命令、β 对照与区域诊断](experiments/README-bg-brightness.md)
 
 **BG 互补观测与粗细校正**用双观测分别指导块平均曝光与局部细节恢复，支持加性补光和对数增益对照。[训练和消融](experiments/README-bg-coarse-fine.md)

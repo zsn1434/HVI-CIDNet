@@ -12,6 +12,8 @@
 
 **BG 编解码共享传播**在 1/2 和 1/4 尺度共用编解码邻域权重。[从零训练、仅编码对照及计算量](README-bg-exposure-symmetric.md)
 
+**HVI 二次亮度**用训练集配对数据标定 3、6 或 9 个亮度系数，在原 CIDNet 主干上比较 MaxRGB、固定坐标、受限微调和从零学习。[训练和留一验证](README-hvi-quadratic.md)
+
 **BG 自适应亮度消融**涵盖插值方式、亮度阶数与逐图 β。[训练、评测和区域误差分析](README-bg-brightness.md)
 
 **BG 互补观测与粗细校正**将区域曝光和块内细节分开监督，可独立关闭原特征扩散并比较加性补光与对数增益。[训练和消融](README-bg-coarse-fine.md)
