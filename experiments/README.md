@@ -14,6 +14,10 @@
 
 **HVI 二次亮度**用训练集配对数据标定 3、6 或 9 个亮度系数，在原 CIDNet 主干上比较 MaxRGB、固定坐标、受限微调和从零学习。[训练和留一验证](README-hvi-quadratic.md)
 
+**原版 BG 九参数对照**只替换亮度定义，保留互补观测、LCA 与粗细校正。[原版和九参数配对训练](README-bg-quadratic.md)
+
+**HVI 亮度坐标与曝光共享联合优化**使用同一空间算子标定九参数并传播预测增益。[G1–G5、训练与诊断](README-hvi-joint.md) · [Real 启动脚本](run_quadratic_real.sh)
+
 **BG 自适应亮度消融**涵盖插值方式、亮度阶数与逐图 β。[训练、评测和区域误差分析](README-bg-brightness.md)
 
 **BG 互补观测与粗细校正**将区域曝光和块内细节分开监督，可独立关闭原特征扩散并比较加性补光与对数增益。[训练和消融](README-bg-coarse-fine.md)

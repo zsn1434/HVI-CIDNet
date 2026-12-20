@@ -185,7 +185,7 @@ def save_checkpoint(state, path):
 
 def main(variant, model_class, backward, add_options=None, *, configure=None,
          resume_keys=(), train_dataset=None, evaluation_predictor=None, init_variant=None, prepare_train=None,
-         before_epoch=None):
+         before_epoch=None, after_epoch=None):
     parser = argparse.ArgumentParser(description=f'HVI experiment {variant}')
     parser.add_argument('command', choices=['train', 'eval'])
     parser.add_argument('--train-dir', type=Path)
@@ -325,6 +325,9 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
             optimizer.step()
             total += loss.item() * target.shape[0]
         record = {'epoch': epoch, 'loss': total / len(train), 'lr': optimizer.param_groups[0]['lr']}
+        if after_epoch:
+            # Evaluate and save exactly the state calibrated after the final optimizer step.
+            record.update(after_epoch(model, args, epoch))
         scheduler.step()
         improved = False
         if validation is not None and (epoch % args.eval_every == 0 or epoch == args.epochs):
