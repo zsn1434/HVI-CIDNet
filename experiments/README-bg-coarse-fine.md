@@ -1,5 +1,7 @@
 # BG 互补观测与粗细校正
 
+无互补观测、由 I_LCA6 引导的独立版本见 [BG 局部亮度校正](README-bg-local.md)。下文仍对应原有实验。
+
 入口为 `python -m experiments.bg_coarse_fine`。默认采用几何插值亮度 $I=M^{1-\beta}I_2^\beta$ 和加性亮度残差。复用对称 BG 的 CIDNet 主干、双向 LCA、粗细头和引导上采样。新增的两个观测适配器只输出 I 通道修正，共增加 3,522 个参数。原亮度消融可单独运行。[自适应亮度实验](README-bg-brightness.md)
 
 ## 观测与校正目标

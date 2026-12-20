@@ -12,15 +12,13 @@ VARIANT = 'bg_brightness'
 ORDERS = (0.5, 1., 2., 3., 4.)
 BETA_MODES = ('image', 'shared', 'fixed')
 INTERPOLATIONS = ('arithmetic', 'geometric')
-RESUME_KEYS = ('interpolation', 'intensity_order', 'beta_mode', 'fixed_beta', 'ablation', 'encoder_only',
+COORDINATE_KEYS = ('interpolation', 'intensity_order', 'beta_mode', 'fixed_beta')
+RESUME_KEYS = (*COORDINATE_KEYS, 'ablation', 'encoder_only',
                'affinity_weight', 'affinity_temperature', 'region_mean_weight', 'preclamp_i_weight')
 
 
-def interpolate_light(rgb, peak, beta, order, interpolation):
-    """Evaluate the homogeneous coordinate for nonnegative RGB."""
-    if order == 1. and interpolation == 'arithmetic':
-        return torch.lerp(peak, ay.luma(rgb), beta)
-
+def channel_moment(rgb, peak, order):
+    """Return (I_r / M)^r, defining the ratio at black as one."""
     # Work with RGB/peak so tiny nonblack pixels keep their ratios.
     nonblack = peak > 0
     ratios = rgb / torch.where(nonblack, peak, 1.)
@@ -31,13 +29,21 @@ def interpolate_light(rgb, peak, beta, order, interpolation):
             ratios = torch.where(positive, torch.where(positive, ratios, 1.).pow(order), 0.)
         else:
             ratios = ratios.pow(order)
-    moment = torch.where(nonblack, ay.luma(ratios), 1.)
+    return torch.where(nonblack, ay.luma(ratios), 1.)
+
+
+def interpolate_light(rgb, peak, beta, order, interpolation):
+    """Evaluate the homogeneous coordinate for nonnegative RGB."""
+    if order == 1. and interpolation == 'arithmetic':
+        return torch.lerp(peak, ay.luma(rgb), beta)
+    moment = channel_moment(rgb, peak, order)
     if interpolation == 'arithmetic':
         return torch.lerp(peak, peak * moment.pow(1. / order), beta)
     return peak * (moment.log() * (beta / order)).exp()
 
 
-class BrightnessCIDNet(bg_exposure_symmetric.SymmetricExposureCIDNet):
+class PowerMeanCoordinate:
+    """Share the same forward and inverse coordinate with observation-free models."""
     def __init__(self):
         super().__init__()
         self.intensity_order = 2.
@@ -61,29 +67,34 @@ class BrightnessCIDNet(bg_exposure_symmetric.SymmetricExposureCIDNet):
         # The HSV ray has max(R,G,B)=1. By homogeneity, RGB = I * ray / I(ray).
         return self.target_intensity(ray, beta)
 
-    def half_evidence(self, rgb, beta):
-        return bg.complementary_views(rgb, beta, self.target_intensity)
-
-    def direction_features(self, rgb, beta):
-        return directional_evidence(rgb, beta, self.target_intensity)
-
     def forward_with_beta(self, rgb, beta):
         hvi = self.encode_color(rgb, beta)
         stem = self.encode_intensity_input(rgb, hvi[:, 2:])
         return self.enhance(hvi, stem, beta, rgb)
 
 
-def options(parser):
-    bg_exposure_symmetric.options(parser)
-    parser.add_argument('--interpolation', choices=INTERPOLATIONS, default='geometric')
+class BrightnessCIDNet(PowerMeanCoordinate, bg_exposure_symmetric.SymmetricExposureCIDNet):
+    def half_evidence(self, rgb, beta):
+        return bg.complementary_views(rgb, beta, self.target_intensity)
+
+    def direction_features(self, rgb, beta):
+        return directional_evidence(rgb, beta, self.target_intensity)
+
+
+def coordinate_options(parser, interpolations=INTERPOLATIONS):
+    parser.add_argument('--interpolation', choices=interpolations, default='geometric')
     parser.add_argument('--intensity-order', type=float, choices=ORDERS, default=2.)
     parser.add_argument('--beta-mode', choices=BETA_MODES, default='image')
     parser.add_argument('--fixed-beta', type=float, help='Required for fixed beta; use 1 for I = I_r')
     parser.add_argument('--shuffle-beta', action='store_true', help='Evaluation only: reassign image beta predictions')
 
 
-def configure(model, config):
-    bg_exposure_symmetric.configure(model, config)
+def options(parser):
+    bg_exposure_symmetric.options(parser)
+    coordinate_options(parser)
+
+
+def configure_coordinate(model, config):
     mode = config['beta_mode']
     fixed_beta = config.get('fixed_beta')
     if mode == 'fixed':
@@ -93,11 +104,17 @@ def configure(model, config):
         raise ValueError('--fixed-beta requires --beta-mode fixed')
     if config.get('shuffle_beta') and config.get('command') == 'train':
         raise ValueError('--shuffle-beta is only available for evaluation')
-    if model.ablation != 'no_beta':
-        model.beta_mode = mode
+    model.beta_mode = mode
     model.fixed_beta = fixed_beta
     model.intensity_order = config['intensity_order']
     model.interpolation = config['interpolation']
+
+
+def configure(model, config):
+    bg_exposure_symmetric.configure(model, config)
+    configure_coordinate(model, config)
+    if model.ablation == 'no_beta':
+        model.beta_mode = 'max'
 
 
 @torch.inference_mode()

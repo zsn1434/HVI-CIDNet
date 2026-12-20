@@ -87,7 +87,8 @@ class I_LCA(nn.Module):
         self.gdfn = IEL(dim)
         self.ffn = CAB(dim, num_heads, bias=bias)
         
-    def forward(self, x, y):
-        x = x + self.ffn(self.norm(x),self.norm(y))
-        x = x + self.gdfn(self.norm(x)) 
-        return x
+    def forward(self, x, y, *, return_message=False):
+        message = self.ffn(self.norm(x), self.norm(y))
+        x = x + message
+        x = x + self.gdfn(self.norm(x))
+        return (x, message) if return_message else x
