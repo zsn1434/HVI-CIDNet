@@ -113,10 +113,9 @@ class LocalCIDNet(bg_brightness.PowerMeanCoordinate, coordinate_pyramid.Coordina
 
 
 def backward(model, low, small, target, objective, args):
-    features = model.input_features(low, small)
-    beta = features[2]
-    est = model.estimate(*features)
-    loss = sum(objective(model, model.decode_color(est.state, beta), target))
+    hvi, stem, beta, rgb, *color_params = model.input_features(low, small)
+    est = model.estimate(hvi, stem, beta, rgb)
+    loss = sum(objective(model, model.decode_color(est.state, beta, *color_params), target))
     with torch.no_grad():
         target_i = model.target_intensity(target, beta.detach())
         coarse_target = F.avg_pool2d(target_i - est.draft, 2)
@@ -138,7 +137,7 @@ def backward(model, low, small, target, objective, args):
     return loss.detach()
 
 
-def options(parser):
+def local_options(parser):
     bg_brightness.coordinate_options(parser, interpolations=('geometric',))
     parser.add_argument('--local-mode', choices=('joint', 'contrast-only', 'color-only', 'off'), default='joint')
     parser.add_argument('--b-source', choices=('lca', 'intensity', 'hvi'), default='lca',
@@ -148,6 +147,10 @@ def options(parser):
     parser.add_argument('--fine-gradient-weight', type=float, default=0.05)
     parser.add_argument('--region-mean-weight', type=float, default=0.1)
     parser.add_argument('--preclamp-i-weight', type=float, default=0.)
+
+
+def options(parser):
+    local_options(parser)
     parser.add_argument('--init-bg', type=Path, help='Warm start from bg_coarse_fine, bg_brightness or bg_exposure_symmetric')
 
 

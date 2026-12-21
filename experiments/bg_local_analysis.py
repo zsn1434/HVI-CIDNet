@@ -7,8 +7,8 @@ import torch
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
 
-from experiments import bg_local
-from experiments.runner import Pairs, load_model, padded_input
+from experiments import bg_local, bg_local_gamma
+from experiments.runner import Pairs, padded_input
 
 
 def edge_mae(prediction, reference, inside):
@@ -25,9 +25,8 @@ def analyze_image(model, low, target):
     h, w = low.shape[-2:]
     if min(h, w) < 8:
         raise ValueError('Use images at least 8x8 for the boundary comparison')
-    features = model.input_features(padded_input(low))
-    hvi, _, beta, rgb = features
-    est = model.estimate(*features)
+    hvi, stem, beta, rgb, *color_params = model.input_features(padded_input(low))
+    est = model.estimate(hvi, stem, beta, rgb)
     light, color = bg_local.local_basis(rgb, hvi[:, 2:], model.intensity_order, orthogonal=model.orthogonal)
     a = bg_local.expand_blocks(est.a) * light
     b = bg_local.expand_blocks(est.b) * color
@@ -36,10 +35,12 @@ def analyze_image(model, low, target):
     row = {'beta': beta.item(), 'a_abs': est.a[..., :height, :width].abs().mean().item(),
            'b_abs': est.b[..., :height, :width].abs().mean().item(),
            'floor_fraction': (est.prior[..., :h, :w] < bg_local.FLOOR).float().mean().item()}
+    if color_params:
+        row['gamma'] = color_params[0].item()
     for key, output_i in (('off', prior), ('a', bg_local.redistribute(prior, a)),
                           ('b', bg_local.redistribute(prior, b)), ('model', est.state[:, 2:])):
         state = torch.cat((est.state[:, :2], output_i), 1)
-        output = model.decode_color(state, beta)[..., :h, :w]
+        output = model.decode_color(state, beta, *color_params)[..., :h, :w]
         pred, gt = output.amax(1), target.amax(1)
         row[key + '_rgb_mae'] = float(255 * (output - target).abs().mean())
         row[key + '_within_mae'] = edge_mae(pred, gt, True)
@@ -57,8 +58,12 @@ def main():
     parser.add_argument('--eval-protocol', choices=('plain', 'lolv1', 'lolv2-real'), default='plain')
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     args = parser.parse_args()
-    model = bg_local.LocalCIDNet().to(args.device).eval()
-    ckpt = load_model(args.checkpoint, model, bg_local.VARIANT)
+    ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=True)
+    models = {bg_local.VARIANT: bg_local.LocalCIDNet, bg_local_gamma.VARIANT: bg_local_gamma.GammaLocalCIDNet}
+    if ckpt['variant'] not in models:
+        parser.error(f"Expected a BG Local checkpoint, found {ckpt['variant']}")
+    model = models[ckpt['variant']]().to(args.device).eval()
+    model.load_state_dict(ckpt['model'])
     bg_local.configure(model, ckpt['config'])
     model.trans.gated = args.eval_protocol == 'lolv1'
     model.trans.gated2 = args.eval_protocol == 'lolv2-real'

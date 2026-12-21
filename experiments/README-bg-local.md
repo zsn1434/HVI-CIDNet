@@ -108,10 +108,52 @@ $$
 
 训练采用原 RGB/HVI 重建目标。默认粗头平均残差监督为 0.1，细节有符号梯度监督为 0.05，4×4 区域均值监督为 0.1。细节预测为 $\hat I-P^+$，目标为 $D_B(I_\beta^{GT}-P^+)$，目标构造停止梯度。可选 `--preclamp-i-weight` 对未设置下限的 $P$ 增加直接监督，默认 0。若整块亮度长期小于下限，这一项可向原始初稿提供梯度。
 
+## BG Local Gamma
+
+新入口为 `python -m experiments.bg_local_gamma`。用同一份数据划分、随机种子和训练预算，与上面的 `joint` 比较。这个实验只改变饱和度坐标。原来的亮度公式、色相角、暗部收缩、LCA、2×2 亮度分配和损失均保留。
+
+β 和 γ 共用整图 64×64 缩略图的特征。新增的 `gamma_out` 使用一个 48→1 的卷积和偏置，共 49 个参数。每张图只预测一个 γ，裁剪训练仍使用整图上下文。预测头零初始化，初始 γ 为 1。
+
+$$
+\gamma=2^{\tanh z},\qquad S_\gamma=1-(1-S)^\gamma,\qquad
+(H,V)=D_k(I_\beta) S_\gamma (\cos\theta,\sin\theta).
+$$
+
+解码时使用同一张图的 γ，先去掉输出亮度对应的收缩系数，再用 $S=1-(1-S_\gamma)^{1/\gamma}$ 恢复饱和度。LOLv1 的饱和度增益在逆映射之后施加。训练时 HVI 损失沿用固定参考坐标。γ 控制网络内部的颜色表示，不直接给输出图加饱和度。
+
+### 训练与评测
+
+以下命令可在仓库根目录独立运行。数据目录结构、验证集划分与上面的 Real 实验一致。首次使用 VGG 感知损失需准备预训练权重。
+
+```bash
+DATA=./datasets/LOLv2/Real_captured
+SEED=1140625143
+GAMMA_RUN="./results/real/bg_local_gamma/joint/seed_$SEED"
+
+python -m experiments.bg_local_gamma train \
+  --train-dir "$DATA/Train" --val-dir "$DATA/Val" \
+  --out "$GAMMA_RUN" --seed "$SEED" --crop 0 --batch-size 1 \
+  --epochs 1500 --eval-every 10 --lr 0.0001 \
+  --l1-weight 0 --ssim-weight 0 --edge-weight 0 --hvi-weight 1 \
+  --perceptual-weight 0.01 --eval-protocol lolv2-real \
+  --intensity-order 2 --beta-mode image --local-mode joint
+
+python -m experiments.bg_local_gamma eval --checkpoint "$GAMMA_RUN/best.pt" \
+  --val-dir "$DATA/Test" --eval-protocol lolv2-real --lpips
+
+python -m experiments.bg_local_analysis --checkpoint "$GAMMA_RUN/best.pt" \
+  --val-dir "$DATA/Val" --eval-protocol lolv2-real --out "$GAMMA_RUN/gamma_val.json"
+```
+
+- **从旧版启动**。在训练命令末尾加 `--init-bg-local /path/to/bg_local/best.pt`，使用新的输出目录。该选项只加载原 `bg_local` 的模型权重。请保持原来的亮度阶数、β 模式和局部校正设置。旧实验的优化器和轮数不会带入。
+- **继续训练**。使用本次 `bg_local_gamma` 的输出目录和相同训练参数，加 `--resume`，去掉初始化选项。
+- **查看 γ**。诊断 JSON 的 `images` 包含每张图的 β、γ 与局部校正统计，`mean.gamma` 为图像均值。再次运行需更换 JSON 路径。`--shuffle-beta` 只打乱 β，仍用当前图像预测 γ。
+- **切换数据集**。沿用原 `bg_local` 的训练配置。LOLv1 验证和评测使用 `--eval-protocol lolv1`，按原实验决定是否加 `--gt-mean`。Synthetic 使用 `--eval-protocol plain`。两个数据集均恢复各自的损失权重。
+
 ## 本地回归检查
 
 ```bash
-python -m unittest discover -s tests -p 'test_bg_local.py' -v
+python -m unittest discover -s tests -p 'test_bg_local*.py' -v
 ```
 
-测试覆盖亮度坐标导数、正交投影、退化块、均值保持、梯度、跨分支输出复用、旧权重迁移和跨块误差统计。
+测试覆盖亮度坐标导数、正交投影、退化块、均值保持、梯度、跨分支输出复用、旧权重迁移和跨块误差统计。Gamma 测试另检查初始化一致性、色相保持、逆变换、评测门控和端点梯度。
