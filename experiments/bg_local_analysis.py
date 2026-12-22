@@ -7,7 +7,13 @@ import torch
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
 
-from experiments import bg_local, bg_local_gamma, bg_local_response, bg_local_structure
+from experiments import (
+    bg_beta,
+    bg_local,
+    bg_local_gamma,
+    bg_local_response,
+    bg_local_structure,
+)
 from experiments.runner import Pairs, padded_input
 
 
@@ -32,9 +38,13 @@ def analyze_image(model, low, target):
     b = bg_local.expand_blocks(est.b) * color
     prior = est.prior.clamp_min(bg_local.FLOOR)
     height, width = h // 2, w // 2
-    row = {'beta': beta.item(), 'a_abs': est.a[..., :height, :width].abs().mean().item(),
+    values = beta[..., :h, :w]
+    row = {'beta': values.mean().item(), 'a_abs': est.a[..., :height, :width].abs().mean().item(),
            'b_abs': est.b[..., :height, :width].abs().mean().item(),
            'floor_fraction': (est.prior[..., :h, :w] < bg_local.FLOOR).float().mean().item()}
+    if isinstance(model, bg_beta.BetaCIDNet):
+        row.update(beta_spatial_std=values.std(unbiased=False).item(), beta_min=values.min().item(),
+                   beta_max=values.max().item())
     if color_params:
         row['gamma'] = color_params[0].item()
     if isinstance(model, bg_local_structure.StructureLocalCIDNet):
@@ -70,7 +80,8 @@ def main():
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     args = parser.parse_args()
     ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=True)
-    models = {bg_local.VARIANT: (bg_local.LocalCIDNet, bg_local.configure),
+    models = {bg_beta.VARIANT: (bg_beta.BetaCIDNet, bg_beta.configure),
+              bg_local.VARIANT: (bg_local.LocalCIDNet, bg_local.configure),
               bg_local_gamma.VARIANT: (bg_local_gamma.GammaLocalCIDNet, bg_local.configure),
               bg_local_response.VARIANT: (bg_local_response.ResponseLocalCIDNet, bg_local_response.configure),
               bg_local_structure.VARIANT: (bg_local_structure.StructureLocalCIDNet, bg_local_structure.configure)}
@@ -88,9 +99,13 @@ def main():
     for index, (low, target) in enumerate(DataLoader(pairs, batch_size=1)):
         rows[pairs.pairs[index][0].name] = analyze_image(model, low.to(args.device), target.to(args.device))
     means = {k: sum(row[k] for row in rows.values()) / len(rows) for k in next(iter(rows.values()))}
-    report = dict(variant=ckpt['variant'], checkpoint=str(args.checkpoint), epoch=ckpt['epoch'], data=str(args.val_dir),
-                  local_mode=model.local_mode, b_source=model.b_source, orthogonal=model.orthogonal,
-                  protocol=args.eval_protocol, mean=means, images=rows)
+    report = {
+        'variant': ckpt['variant'], 'checkpoint': str(args.checkpoint), 'epoch': ckpt['epoch'],
+        'data': str(args.val_dir), 'local_mode': model.local_mode, 'b_source': model.b_source,
+        'orthogonal': model.orthogonal, 'protocol': args.eval_protocol, 'mean': means, 'images': rows,
+    }
+    if isinstance(model, bg_beta.BetaCIDNet):
+        report['scheme'] = model.scheme
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open('x') as stream:
         json.dump(report, stream, indent=2, allow_nan=False)
