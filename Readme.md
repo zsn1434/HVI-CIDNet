@@ -40,6 +40,8 @@ Previous Version: [You Only Need One Color Space: An Efficient Network for Low-l
 
 **BG 局部亮度校正**移除双观测，用亮度特征与 I_LCA6 的跨分支输出调整块内明暗比例。[训练、旧权重迁移与诊断](experiments/README-bg-local.md)
 
+**BG Local 双向 LCA 实验**提供结构引导与坐标响应两个独立版本，支持从原版 joint 启动。[训练、诊断和消融](experiments/README-bg-local-guides.md) · [启动脚本](experiments/run_bg_local_guides.sh)
+
 **BG 升级**提供多尺度方向传播、I/HV 跳连可靠度、双观测粗亮度校正及三项合成的独立入口。[训练与评测](experiments/README-bg-upgrade.md)
 
 **BE** 用 AY 的亮度坐标改造 I/HV 双路降采样和两级解码交互。[主干改动、训练与消融](experiments/README-be.md)

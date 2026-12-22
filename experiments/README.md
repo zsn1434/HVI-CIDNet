@@ -24,6 +24,8 @@
 
 **BG 局部亮度校正**保留逐图亮度坐标和粗校正，将 I_LCA6 的跨分支输出用于块内亮度分配。新模型不含双观测和亲和度分支。[训练、消融与逐图诊断](README-bg-local.md)
 
+**BG Local 双向 LCA 实验**提供结构引导与坐标响应两个独立版本，支持从原版 joint 启动。[训练、诊断和消融](README-bg-local-guides.md) · [启动脚本](run_bg_local_guides.sh)
+
 **BG Local Gamma** 在原版 joint 上逐图学习饱和度映射，保留色相和暗部收缩。[训练、旧权重初始化和 γ 诊断](README-bg-local.md#bg-local-gamma)
 
 **BE** 将 AY 的亮度坐标用于 I/HV 双路降采样和两级解码交互。[主干改动、训练与消融](README-be.md)

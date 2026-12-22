@@ -7,7 +7,7 @@ import torch
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
 
-from experiments import bg_local, bg_local_gamma
+from experiments import bg_local, bg_local_gamma, bg_local_response, bg_local_structure
 from experiments.runner import Pairs, padded_input
 
 
@@ -37,6 +37,17 @@ def analyze_image(model, low, target):
            'floor_fraction': (est.prior[..., :h, :w] < bg_local.FLOOR).float().mean().item()}
     if color_params:
         row['gamma'] = color_params[0].item()
+    if isinstance(model, bg_local_structure.StructureLocalCIDNet):
+        guide = model.guidance(rgb, hvi, beta)
+        row.update(local_beta=guide.beta.mean().item(), local_beta_std=guide.beta.std(unbiased=False).item(),
+                   local_delta_abs=(guide.beta - beta.flatten(1).unsqueeze(2)).abs().mean().item(),
+                   parallel_rms=guide.parallel.square().mean().sqrt().item(),
+                   residual_rms=guide.residual.square().mean().sqrt().item())
+    if isinstance(model, bg_local_response.ResponseLocalCIDNet) and model.response_mode != 'off':
+        stats, weight = model.guidance(hvi, rgb)
+        row.update(contrast=stats.contrast.mean().item(), sensitivity=stats.sensitivity.mean().item(),
+                   covariance=stats.covariance.mean().item(), response_weight=weight.mean().item(),
+                   response_std=weight.std(unbiased=False).item())
     for key, output_i in (('off', prior), ('a', bg_local.redistribute(prior, a)),
                           ('b', bg_local.redistribute(prior, b)), ('model', est.state[:, 2:])):
         state = torch.cat((est.state[:, :2], output_i), 1)
@@ -59,12 +70,16 @@ def main():
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     args = parser.parse_args()
     ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=True)
-    models = {bg_local.VARIANT: bg_local.LocalCIDNet, bg_local_gamma.VARIANT: bg_local_gamma.GammaLocalCIDNet}
+    models = {bg_local.VARIANT: (bg_local.LocalCIDNet, bg_local.configure),
+              bg_local_gamma.VARIANT: (bg_local_gamma.GammaLocalCIDNet, bg_local.configure),
+              bg_local_response.VARIANT: (bg_local_response.ResponseLocalCIDNet, bg_local_response.configure),
+              bg_local_structure.VARIANT: (bg_local_structure.StructureLocalCIDNet, bg_local_structure.configure)}
     if ckpt['variant'] not in models:
         parser.error(f"Expected a BG Local checkpoint, found {ckpt['variant']}")
-    model = models[ckpt['variant']]().to(args.device).eval()
+    model_class, configure = models[ckpt['variant']]
+    model = model_class().to(args.device).eval()
     model.load_state_dict(ckpt['model'])
-    bg_local.configure(model, ckpt['config'])
+    configure(model, ckpt['config'])
     model.trans.gated = args.eval_protocol == 'lolv1'
     model.trans.gated2 = args.eval_protocol == 'lolv2-real'
     model.trans.alpha = 0.8 if model.trans.gated2 else 1.
@@ -73,7 +88,7 @@ def main():
     for index, (low, target) in enumerate(DataLoader(pairs, batch_size=1)):
         rows[pairs.pairs[index][0].name] = analyze_image(model, low.to(args.device), target.to(args.device))
     means = {k: sum(row[k] for row in rows.values()) / len(rows) for k in next(iter(rows.values()))}
-    report = dict(checkpoint=str(args.checkpoint), epoch=ckpt['epoch'], data=str(args.val_dir),
+    report = dict(variant=ckpt['variant'], checkpoint=str(args.checkpoint), epoch=ckpt['epoch'], data=str(args.val_dir),
                   local_mode=model.local_mode, b_source=model.b_source, orthogonal=model.orthogonal,
                   protocol=args.eval_protocol, mean=means, images=rows)
     args.out.parent.mkdir(parents=True, exist_ok=True)

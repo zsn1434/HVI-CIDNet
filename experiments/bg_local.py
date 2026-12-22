@@ -84,8 +84,9 @@ class LocalCIDNet(bg_brightness.PowerMeanCoordinate, coordinate_pyramid.Coordina
             b = torch.zeros_like(b)
         return a, b
 
-    def estimate(self, hvi, stem, beta, rgb):
-        _, hv, light, half_skip, (hv0, light0) = self.encode_stages(hvi, stem)
+    def estimate(self, hvi, stem, beta, rgb, *, quarter_exchange=None):
+        _, hv, light, half_skip, (hv0, light0) = self.encode_stages(
+            hvi, stem, quarter_exchange=quarter_exchange)
         hv, light = self.up_to_half(hv, light, half_skip)
         hv_next = self.HV_LCA6(hv, light)
         light_next, message = self.I_LCA6(light, hv, return_message=True)
@@ -112,9 +113,7 @@ class LocalCIDNet(bg_brightness.PowerMeanCoordinate, coordinate_pyramid.Coordina
         return self.estimate(hvi, stem, beta, rgb).state
 
 
-def backward(model, low, small, target, objective, args):
-    hvi, stem, beta, rgb, *color_params = model.input_features(low, small)
-    est = model.estimate(hvi, stem, beta, rgb)
+def local_loss(model, est, beta, target, objective, args, *color_params):
     loss = sum(objective(model, model.decode_color(est.state, beta, *color_params), target))
     with torch.no_grad():
         target_i = model.target_intensity(target, beta.detach())
@@ -133,6 +132,13 @@ def backward(model, low, small, target, objective, args):
     if args.preclamp_i_weight:
         # Preserve a gradient even when the entire coarse proposal falls below the floor.
         loss = loss + args.preclamp_i_weight * F.smooth_l1_loss(est.prior, target_i)
+    return loss
+
+
+def backward(model, low, small, target, objective, args):
+    hvi, stem, beta, rgb, *color_params = model.input_features(low, small)
+    est = model.estimate(hvi, stem, beta, rgb)
+    loss = local_loss(model, est, beta, target, objective, args, *color_params)
     loss.backward()
     return loss.detach()
 
