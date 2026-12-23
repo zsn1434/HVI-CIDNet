@@ -11,6 +11,7 @@ from experiments import (
     bg_beta,
     bg_local,
     bg_local_gamma,
+    bg_local_geometry,
     bg_local_response,
     bg_local_structure,
 )
@@ -27,12 +28,16 @@ def edge_mae(prediction, reference, inside):
 
 
 @torch.inference_mode()
-def analyze_image(model, low, target):
+def analyze_image(model, low, target, *, check_gate=False):
     h, w = low.shape[-2:]
     if min(h, w) < 8:
         raise ValueError('Use images at least 8x8 for the boundary comparison')
     hvi, stem, beta, rgb, *color_params = model.input_features(padded_input(low))
-    est = model.estimate(hvi, stem, beta, rgb)
+    geometry = isinstance(model, bg_local_geometry.GeometryLocalCIDNet)
+    if geometry:
+        est, guide, gate = model.estimate_with_guide(hvi, stem, beta, rgb)
+    else:
+        est = model.estimate(hvi, stem, beta, rgb)
     light, color = bg_local.local_basis(rgb, hvi[:, 2:], model.intensity_order, orthogonal=model.orthogonal)
     a = bg_local.expand_blocks(est.a) * light
     b = bg_local.expand_blocks(est.b) * color
@@ -48,11 +53,24 @@ def analyze_image(model, low, target):
     if color_params:
         row['gamma'] = color_params[0].item()
     if isinstance(model, bg_local_structure.StructureLocalCIDNet):
-        guide = model.guidance(rgb, hvi, beta)
+        if not geometry:
+            guide = model.guidance(rgb, hvi, beta)
         row.update(local_beta=guide.beta.mean().item(), local_beta_std=guide.beta.std(unbiased=False).item(),
                    local_delta_abs=(guide.beta - beta.flatten(1).unsqueeze(2)).abs().mean().item(),
                    parallel_rms=guide.parallel.square().mean().sqrt().item(),
                    residual_rms=guide.residual.square().mean().sqrt().item())
+    if geometry:
+        mean, peak, fraction = bg_local_geometry.gate_stats(gate)
+        row.update(gate_mean=mean.item(), gate_peak=peak.item(), active_fraction=fraction.item())
+        if check_gate:
+            # Intervene only on spatial routing. Keep both chroma parts and all weights fixed.
+            shifted = torch.roll(gate, shifts=(gate.size(2) // 2, gate.size(3) // 2), dims=(2, 3))
+            original = model.decode_color(est.state, beta)[..., :h, :w]
+            for key, alt in [('zero', torch.zeros_like(gate)), ('shift', shifted)]:
+                changed = model.estimate_for_gate(hvi, stem, beta, rgb, guide, alt)
+                image = model.decode_color(changed.state, beta)[..., :h, :w]
+                row[f'gate_{key}_rgb_mae'] = float(255 * (image - target).abs().mean())
+                row[f'gate_{key}_output_change'] = float(255 * (image - original).abs().mean())
     if isinstance(model, bg_local_response.ResponseLocalCIDNet) and model.response_mode != 'off':
         stats, weight = model.guidance(hvi, rgb)
         row.update(contrast=stats.contrast.mean().item(), sensitivity=stats.sensitivity.mean().item(),
@@ -78,15 +96,20 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--eval-protocol', choices=('plain', 'lolv1', 'lolv2-real'), default='plain')
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
+    parser.add_argument('--check-gate', action='store_true',
+                        help='E3–E6: also evaluate zero and spatially shifted LCA2 weights')
     args = parser.parse_args()
     ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=True)
     models = {bg_beta.VARIANT: (bg_beta.BetaCIDNet, bg_beta.configure),
+              bg_local_geometry.VARIANT: (bg_local_geometry.GeometryLocalCIDNet, bg_local_geometry.configure),
               bg_local.VARIANT: (bg_local.LocalCIDNet, bg_local.configure),
               bg_local_gamma.VARIANT: (bg_local_gamma.GammaLocalCIDNet, bg_local.configure),
               bg_local_response.VARIANT: (bg_local_response.ResponseLocalCIDNet, bg_local_response.configure),
               bg_local_structure.VARIANT: (bg_local_structure.StructureLocalCIDNet, bg_local_structure.configure)}
     if ckpt['variant'] not in models:
         parser.error(f"Expected a BG Local checkpoint, found {ckpt['variant']}")
+    if args.check_gate and ckpt['variant'] != bg_local_geometry.VARIANT:
+        parser.error('--check-gate is for BG Local geometry checkpoints')
     model_class, configure = models[ckpt['variant']]
     model = model_class().to(args.device).eval()
     model.load_state_dict(ckpt['model'])
@@ -97,14 +120,15 @@ def main():
     pairs = Pairs(args.val_dir)
     rows = {}
     for index, (low, target) in enumerate(DataLoader(pairs, batch_size=1)):
-        rows[pairs.pairs[index][0].name] = analyze_image(model, low.to(args.device), target.to(args.device))
+        rows[pairs.pairs[index][0].name] = analyze_image(
+            model, low.to(args.device), target.to(args.device), check_gate=args.check_gate)
     means = {k: sum(row[k] for row in rows.values()) / len(rows) for k in next(iter(rows.values()))}
     report = {
         'variant': ckpt['variant'], 'checkpoint': str(args.checkpoint), 'epoch': ckpt['epoch'],
         'data': str(args.val_dir), 'local_mode': model.local_mode, 'b_source': model.b_source,
         'orthogonal': model.orthogonal, 'protocol': args.eval_protocol, 'mean': means, 'images': rows,
     }
-    if isinstance(model, bg_beta.BetaCIDNet):
+    if isinstance(model, (bg_beta.BetaCIDNet, bg_local_geometry.GeometryLocalCIDNet)):
         report['scheme'] = model.scheme
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open('x') as stream:

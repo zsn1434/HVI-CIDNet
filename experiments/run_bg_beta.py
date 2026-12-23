@@ -65,10 +65,11 @@ def split_dirs(args, root):
     return train, val, test
 
 
-def command(args, dirs, run, scheme, seed, extra):
+def command(args, dirs, run, scheme, seed, extra, *, module=None, emit_scheme=True):
     train, val, test = dirs
     baseline = scheme == 'baseline'
-    module = 'experiments.bg_local' if baseline else 'experiments.bg_beta'
+    if module is None:
+        module = 'experiments.bg_local' if baseline else 'experiments.bg_beta'
     cmd = [sys.executable, '-m', module, args.action, '--seed', str(seed)]
     protocol = PROTOCOL[args.dataset]
     if args.action == 'eval':
@@ -95,19 +96,21 @@ def command(args, dirs, run, scheme, seed, extra):
             '--local-mode', 'joint', '--eval-protocol', protocol, *PRESETS[args.dataset]]
     if args.dataset == 'v1':
         cmd.append('--gt-mean')
-    if not baseline:
+    if emit_scheme and not baseline:
         cmd += ['--scheme', scheme]
     if resume:
         cmd.append('--resume')
     return cmd + extra_options(extra, baseline, resume)
 
 
-def summarize(run):
+BETA_METRICS = ('beta_mean', 'beta_spatial_std', 'gray_fit_rate', 'pair_valid_fraction', 'real_pair_fraction')
+
+
+def summarize(run, diagnostics=BETA_METRICS):
     history = run / 'metrics.jsonl'
     rows = [json.loads(line) for line in history.read_text().splitlines() if line] if history.is_file() else []
     best = max((row for row in rows if 'psnr' in row), key=lambda row: row['psnr'], default={})
-    columns = ('psnr', 'ssim', 'lpips', 'beta_mean', 'beta_spatial_std', 'gray_fit_rate',
-               'pair_valid_fraction', 'real_pair_fraction')
+    columns = ('psnr', 'ssim', 'lpips', *diagnostics)
     return {'last_epoch': rows[-1]['epoch'] if rows else 0, 'best_epoch': best.get('epoch'),
             **{key: best.get(key) for key in columns}}
 
@@ -122,13 +125,14 @@ def save_csv(path, rows):
     print(path, flush=True)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+def launch(argv, *, description, choices, defaults, build_command, diagnostics):
+    """Share the split, run layout, and validation/test reporting across BG suites."""
+    parser = argparse.ArgumentParser(description=description, allow_abbrev=False)
     parser.add_argument('action', choices=('train', 'eval', 'summary'))
     parser.add_argument('dataset', choices=tuple(PRESETS))
     parser.add_argument('data', type=Path)
     parser.add_argument('out', type=Path)
-    parser.add_argument('--schemes', nargs='+', choices=(*SCHEMES, 'baseline'), default=SCHEMES)
+    parser.add_argument('--schemes', nargs='+', choices=choices, default=defaults)
     parser.add_argument('--seeds', nargs='+', type=int, default=[int(os.getenv('BG_SEED') or 1140625143)])
     parser.add_argument('--holdout', type=int, help='Reserve N distinct training targets and all their matching inputs as Val')
     parser.add_argument('--dry-run', action='store_true')
@@ -156,7 +160,7 @@ def main(argv=None):
                 run = root / scheme / f'seed_{seed}'
                 row = {'dataset': args.dataset, 'scheme': scheme, 'seed': seed}
                 if args.action != 'summary':
-                    cmd = command(args, dirs, run, scheme, seed, extra)
+                    cmd = build_command(args, dirs, run, scheme, seed, extra)
                     print(shlex.join(cmd), flush=True)
                     if args.dry_run:
                         continue
@@ -169,7 +173,7 @@ def main(argv=None):
                         row.update(best_epoch=summarize(run)['best_epoch'], psnr=metrics['psnr'],
                                    ssim=metrics['ssim'], lpips=metrics.get('lpips'))
                 if args.action != 'eval':
-                    row.update(summarize(run))
+                    row.update(summarize(run, diagnostics))
                 rows.append(row)
     except ValueError as exc:
         parser.error(str(exc))
@@ -178,6 +182,11 @@ def main(argv=None):
             print(json.dumps(rows))
         else:
             save_csv(root / ('test.csv' if args.action == 'eval' else 'summary.csv'), rows)
+
+
+def main(argv=None):
+    launch(argv, description=__doc__, choices=(*SCHEMES, 'baseline'), defaults=SCHEMES,
+           build_command=command, diagnostics=BETA_METRICS)
 
 
 if __name__ == '__main__':

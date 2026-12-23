@@ -10,8 +10,8 @@ from experiments.runner import main
 from experiments.structure_axis import StructureAxis, alignment_loss
 
 VARIANT = 'bg_local_structure'
-RESUME_KEYS = (*bg_local.RESUME_KEYS, 'structure_axis', 'structure_temperature', 'structure_target',
-               'structure_weight', 'projection_mode', 'structure_branch')
+AXIS_KEYS = ('structure_axis', 'structure_temperature', 'structure_target', 'structure_weight')
+RESUME_KEYS = (*bg_local.RESUME_KEYS, *AXIS_KEYS, 'projection_mode', 'structure_branch')
 
 
 class StructureLocalCIDNet(bg_local.LocalCIDNet):
@@ -70,20 +70,22 @@ def backward(model, low, small, target, objective, args):
     return loss.detach()
 
 
-def options(parser):
-    bg_local.local_options(parser)
-    parser.add_argument('--structure-axis', choices=('local', 'global'), default='local',
-                        help='Local scoring is bypassed when --beta-mode fixed')
+def axis_options(parser):
+    parser.add_argument('--structure-axis', choices=('local', 'global'), default='local')
     parser.add_argument('--structure-temperature', type=float, default=.2)
     parser.add_argument('--structure-target', choices=('max', 'luma'), default='max')
     parser.add_argument('--structure-weight', type=float, default=.05)
+
+
+def options(parser):
+    bg_local.local_options(parser)
+    axis_options(parser)
     parser.add_argument('--projection-mode', choices=('split', 'tied', 'shuffle', 'off'), default='split')
     parser.add_argument('--structure-branch', choices=('both', 'i', 'hv'), default='both',
                         help='Receiver of the modified attention message')
 
 
-def configure(model, config):
-    bg_local.configure(model, config)
+def configure_axis(model, config):
     weight = config['structure_weight']
     if not math.isfinite(weight) or weight < 0:
         raise ValueError('--structure-weight must be finite and nonnegative')
@@ -92,6 +94,11 @@ def configure(model, config):
         raise ValueError('--structure-temperature must be finite and at least 0.02')
     model.structure_temperature = temperature
     model.structure_axis = config['structure_axis']
+
+
+def configure(model, config):
+    bg_local.configure(model, config)
+    configure_axis(model, config)
     model.projection_mode = config['projection_mode']
     model.structure_branch = config['structure_branch']
 

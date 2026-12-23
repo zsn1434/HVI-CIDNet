@@ -5,11 +5,23 @@ from torch.nn import functional as F
 
 from experiments import ay, bg_brightness, bg_local
 from experiments.bg_local import backward
-from experiments.response_attention import response_cab, response_statistics, response_weight
+from experiments.response_attention import (
+    response_cab,
+    response_statistics,
+    response_weight,
+)
 from experiments.runner import main
 
 VARIANT = 'bg_local_response'
 RESUME_KEYS = (*bg_local.RESUME_KEYS, 'response_mode', 'response_branch')
+
+
+def coordinate_response(hvi, rgb, order, mode='joint'):
+    rgb = bg_local.stable_dtype(rgb)
+    r = bg_brightness.channel_moment(rgb, rgb.amax(1, keepdim=True), order).log() / order
+    log_i = bg_local.stable_dtype(hvi[:, 2:]).clamp_min(bg_local.FLOOR).log()
+    stats = response_statistics(F.avg_pool2d(log_i, 4), F.avg_pool2d(r, 4))
+    return stats, response_weight(stats, mode)
 
 
 class ResponseLocalCIDNet(bg_local.LocalCIDNet):
@@ -19,12 +31,7 @@ class ResponseLocalCIDNet(bg_local.LocalCIDNet):
         self.response_branch = 'both'
 
     def guidance(self, hvi, rgb):
-        rgb = bg_local.stable_dtype(rgb)
-        order = self.intensity_order
-        r = bg_brightness.channel_moment(rgb, rgb.amax(1, keepdim=True), order).log() / order
-        log_i = bg_local.stable_dtype(hvi[:, 2:]).clamp_min(bg_local.FLOOR).log()
-        stats = response_statistics(F.avg_pool2d(log_i, 4), F.avg_pool2d(r, 4))
-        return stats, response_weight(stats, self.response_mode)
+        return coordinate_response(hvi, rgb, self.intensity_order, self.response_mode)
 
     def exchange_response(self, hv, light, hvi, *, weight):
         # Keep CIDNet's two distinct residual conventions and the original bottleneck inputs.

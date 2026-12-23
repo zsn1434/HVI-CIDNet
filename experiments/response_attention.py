@@ -55,22 +55,33 @@ def response_weight(stats, mode='joint'):
     raise ValueError(f'Unknown response mode: {mode}')
 
 
-def response_cab(cab, x, y, weight):
-    """Replace only the channel affinity of an existing CAB. x, y are normalized."""
+def response_cab(cab, x, y, weight, *, responsive_x=None, responsive_y=None):
+    """Mix two channel affinities. Optional second inputs reuse the SAME CAB projections.
+
+    All inputs are pre-normalized. With neither override both groups share Q, K and V
+    exactly as in the original response experiment.
+    """
     b, c, h, w = x.shape
     if y.shape != x.shape or weight.shape != (b, 1, h, w):
         raise ValueError('Expected matching feature maps and Bx1xHxW spatial weights')
     q = cab.q_dwconv(cab.q(x))
     k, v = cab.kv_dwconv(cab.kv(y)).chunk(2, dim=1)
+    q2 = q if responsive_x is None else cab.q_dwconv(cab.q(responsive_x))
+    k2, v2 = (k, v) if responsive_y is None else cab.kv_dwconv(cab.kv(responsive_y)).chunk(2, dim=1)
     shape = (b, cab.num_heads, c // cab.num_heads, h * w)
     with torch.autocast(device_type=x.device.type, enabled=False):
-        query, key, value = (_stable(t.reshape(shape)) for t in (q, k, v))
+        def heads(t):
+            return _stable(t.reshape(shape))
+
+        query, key, value = heads(q), heads(k), heads(v)
+        query2 = query if responsive_x is None else heads(q2)
+        key2, value2 = (key, value) if responsive_y is None else (heads(k2), heads(v2))
         gate = weight.to(query.dtype).reshape(b, 1, 1, h * w)
         # Gradients return to the convolution dtype. In fp16 a 1e6 inverse norm
         # can overflow when just one branch is black and the other has signal.
         min_energy = 1.e-6 if q.dtype == torch.float16 else 1.e-12
 
-        def affinity(mask):
+        def affinity(mask, query, key):
             # Equivalent to normalizing q*sqrt(mask) and k*sqrt(mask). Moving the
             # weight into the dot products avoids singular sqrt gradients at 0.
             mask = torch.where(mask.sum(-1, keepdim=True) > 0, mask, 1.)
@@ -80,7 +91,7 @@ def response_cab(cab, x, y, weight):
             cosine = (weighted_q @ key.transpose(-2, -1)) * q_norm * k_norm.transpose(-2, -1)
             return (cosine * cab.temperature).softmax(dim=-1)
 
-        base = affinity(1 - gate)
-        responsive = affinity(gate)
-        mixed = torch.lerp(base @ value, responsive @ value, gate)
+        base = affinity(1 - gate, query, key)
+        responsive = affinity(gate, query2, key2)
+        mixed = torch.lerp(base @ value, responsive @ value2, gate)
     return cab.project_out(mixed.reshape(b, c, h, w).to(v.dtype))

@@ -26,6 +26,8 @@
 
 **BG Local 逐像素 β 实验**比较像素颜色、近灰曝光参照、邻域信息、全局与局部结合及多视图一致性。[五组一键训练、验证与评测](README-bg-beta.md)
 
+**BG Local 几何响应实验**比较 Structure 与 Response 的直接组合、几何权重、分路色度交互和固定整图 β。[E0–E6 训练、评测与权重诊断](README-bg-geometry.md)
+
 **BG Local 双向 LCA 实验**提供结构引导与坐标响应两个独立版本，支持从原版 joint 启动。[训练、诊断和消融](README-bg-local-guides.md) · [启动脚本](run_bg_local_guides.sh)
 
 **BG Local Gamma** 在原版 joint 上逐图学习饱和度映射，保留色相和暗部收缩。[训练、旧权重初始化和 γ 诊断](README-bg-local.md#bg-local-gamma)

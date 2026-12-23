@@ -85,7 +85,8 @@ class StructureAxis(nn.Module):
         nn.init.zeros_(self.score[-1].weight)
         nn.init.zeros_(self.score[-1].bias)
 
-    def forward(self, rgb, hvi, radius, beta, order, *, adaptive=True, temperature=.2, shuffle=False):
+    def forward(self, rgb, hvi, radius, beta, order, *, adaptive=True, temperature=.2, shuffle=False,
+                return_global=False):
         rgb, hvi, beta = map(stable_dtype, (rgb, hvi, beta))
         m = rgb.amax(1, keepdim=True)
         r = bg_brightness.channel_moment(rgb, m, order).log() / order
@@ -107,10 +108,14 @@ class StructureAxis(nn.Module):
         folded = overlap_mean(torch.cat(parts, dim=1), low.shape[-2:])
         # Keep the original dark-color attenuation on the injected features.
         aligned, residual = (folded * F.avg_pool2d(radius, 4)).chunk(2, dim=1)
-        return StructureGuide(direction, local, aligned, residual)
+        guide = StructureGuide(direction, local, aligned, residual)
+        if return_global:
+            # Use the exact same log floor, pooling and centering for the two directions.
+            return guide, peak + beta * response
+        return guide
 
 
-def alignment_loss(direction, low, target, kind):
+def alignment_loss(direction, low, target, kind, *, return_coverage=False):
     """One minus the normalized projection energy onto a fixed reference direction."""
     with torch.no_grad():
         low_m = stable_dtype(low).amax(1, keepdim=True)
@@ -125,4 +130,8 @@ def alignment_loss(direction, low, target, kind):
         valid = valid & (dot(ref, ref) > 4.e-8)
     cosine = dot(unit(direction), unit(ref))
     error = (1. - cosine.square()).clamp_min(0.)
-    return (error * valid).sum() / valid.sum().clamp_min(1)
+    count = valid.sum()
+    loss = (error * valid).sum() / count.clamp_min(1)
+    if return_coverage:
+        return loss, count / valid.numel()
+    return loss
