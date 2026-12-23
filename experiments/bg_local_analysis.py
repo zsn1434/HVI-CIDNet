@@ -10,9 +10,11 @@ from torch.utils.data import DataLoader
 from experiments import (
     bg_beta,
     bg_local,
+    bg_local_dynamic,
     bg_local_gamma,
     bg_local_geometry,
     bg_local_response,
+    bg_local_rms,
     bg_local_structure,
 )
 from experiments.runner import Pairs, padded_input
@@ -34,11 +36,15 @@ def analyze_image(model, low, target, *, check_gate=False):
         raise ValueError('Use images at least 8x8 for the boundary comparison')
     hvi, stem, beta, rgb, *color_params = model.input_features(padded_input(low))
     geometry = isinstance(model, bg_local_geometry.GeometryLocalCIDNet)
+    dynamic = isinstance(model, bg_local_dynamic.DynamicLocalCIDNet)
     if geometry:
         est, guide, gate = model.estimate_with_guide(hvi, stem, beta, rgb)
+    elif dynamic:
+        context = color_params.pop()
+        est = model.estimate(hvi, stem, beta, rgb, context)
     else:
         est = model.estimate(hvi, stem, beta, rgb)
-    light, color = bg_local.local_basis(rgb, hvi[:, 2:], model.intensity_order, orthogonal=model.orthogonal)
+    light, color = model.local_basis(rgb, hvi[:, 2:])
     a = bg_local.expand_blocks(est.a) * light
     b = bg_local.expand_blocks(est.b) * color
     prior = est.prior.clamp_min(bg_local.FLOOR)
@@ -52,6 +58,9 @@ def analyze_image(model, low, target, *, check_gate=False):
                    beta_max=values.max().item())
     if color_params:
         row['gamma'] = color_params[0].item()
+    if dynamic:
+        for channels, gain in model.modulation_gains(beta, context).items():
+            row[f'gain_{channels}_abs'] = gain.abs().mean().item()
     if isinstance(model, bg_local_structure.StructureLocalCIDNet):
         if not geometry:
             guide = model.guidance(rgb, hvi, beta)
@@ -101,6 +110,8 @@ def main():
     args = parser.parse_args()
     ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=True)
     models = {bg_beta.VARIANT: (bg_beta.BetaCIDNet, bg_beta.configure),
+              bg_local_dynamic.VARIANT: (bg_local_dynamic.DynamicLocalCIDNet, bg_local_dynamic.configure),
+              bg_local_rms.VARIANT: (bg_local_rms.RMSLocalCIDNet, bg_local_rms.configure),
               bg_local_geometry.VARIANT: (bg_local_geometry.GeometryLocalCIDNet, bg_local_geometry.configure),
               bg_local.VARIANT: (bg_local.LocalCIDNet, bg_local.configure),
               bg_local_gamma.VARIANT: (bg_local_gamma.GammaLocalCIDNet, bg_local.configure),
@@ -130,6 +141,9 @@ def main():
     }
     if isinstance(model, (bg_beta.BetaCIDNet, bg_local_geometry.GeometryLocalCIDNet)):
         report['scheme'] = model.scheme
+    if isinstance(model, bg_local_dynamic.DynamicLocalCIDNet):
+        report.update(equal_weights=model.equal_weights, condition_mode=model.condition_mode,
+                      modulation_strength=model.modulation_strength)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open('x') as stream:
         json.dump(report, stream, indent=2, allow_nan=False)

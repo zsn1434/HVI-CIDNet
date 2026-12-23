@@ -17,7 +17,7 @@ RESUME_KEYS = (*COORDINATE_KEYS, 'ablation', 'encoder_only',
                'affinity_weight', 'affinity_temperature', 'region_mean_weight', 'preclamp_i_weight')
 
 
-def channel_moment(rgb, peak, order):
+def channel_moment(rgb, peak, order, *, equal_weights=False):
     """Return (I_r / M)^r, defining the ratio at black as one."""
     # Work with RGB/peak so tiny nonblack pixels keep their ratios.
     nonblack = peak > 0
@@ -29,14 +29,15 @@ def channel_moment(rgb, peak, order):
             ratios = torch.where(positive, torch.where(positive, ratios, 1.).pow(order), 0.)
         else:
             ratios = ratios.pow(order)
-    return torch.where(nonblack, ay.luma(ratios), 1.)
+    moment = ratios.mean(dim=1, keepdim=True) if equal_weights else ay.luma(ratios)
+    return torch.where(nonblack, moment, 1.)
 
 
-def interpolate_light(rgb, peak, beta, order, interpolation):
+def interpolate_light(rgb, peak, beta, order, interpolation, *, equal_weights=False):
     """Evaluate the homogeneous coordinate for nonnegative RGB."""
-    if order == 1. and interpolation == 'arithmetic':
+    if order == 1. and interpolation == 'arithmetic' and not equal_weights:
         return torch.lerp(peak, ay.luma(rgb), beta)
-    moment = channel_moment(rgb, peak, order)
+    moment = channel_moment(rgb, peak, order, equal_weights=equal_weights)
     if interpolation == 'arithmetic':
         return torch.lerp(peak, peak * moment.pow(1. / order), beta)
     return peak * (moment.log() * (beta / order)).exp()
@@ -44,6 +45,8 @@ def interpolate_light(rgb, peak, beta, order, interpolation):
 
 class PowerMeanCoordinate:
     """Share the same forward and inverse coordinate with observation-free models."""
+    equal_weights = False
+
     def __init__(self):
         super().__init__()
         self.intensity_order = 2.
@@ -56,13 +59,14 @@ class PowerMeanCoordinate:
         return super().beta(small)
 
     def encode_light(self, rgb, peak, beta):
-        return interpolate_light(rgb, peak, beta, self.intensity_order, self.interpolation)
+        return interpolate_light(rgb, peak, beta, self.intensity_order, self.interpolation,
+                                 equal_weights=self.equal_weights)
 
     def target_intensity(self, rgb, beta):
         return self.encode_light(rgb, rgb.amax(1, keepdim=True), beta)
 
     def ray_scale(self, ray, beta):
-        if self.intensity_order == 1. and self.interpolation == 'arithmetic':
+        if self.intensity_order == 1. and self.interpolation == 'arithmetic' and not self.equal_weights:
             return super().ray_scale(ray, beta)
         # The HSV ray has max(R,G,B)=1. By homogeneity, RGB = I * ray / I(ray).
         return self.target_intensity(ray, beta)

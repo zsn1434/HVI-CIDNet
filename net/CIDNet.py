@@ -127,12 +127,14 @@ class CIDNet(nn.Module, PyTorchModelHubMixin):
         return self.decode_quarter(hv_2, i_enc2, hvi, context, auxiliary,
                                    (i_jump0, hv_jump0, v_jump1, hv_jump1))
 
-    def half_encoder(self, hvi, i_enc0):
+    def half_encoder(self, hvi, i_enc0, *, modulate=None):
         i_enc1 = self.IE_block1(i_enc0)
         hv_0 = self.HVE_block0(hvi)
         hv_1 = self.HVE_block1(hv_0)
 
         i_enc2 = self.I_LCA1(i_enc1, hv_1)
+        if modulate is not None:
+            i_enc2 = modulate(i_enc1, i_enc2)
         hv_2 = self.HV_LCA1(hv_1, i_enc1)
         return hv_0, hv_2, i_enc2
 
@@ -145,11 +147,15 @@ class CIDNet(nn.Module, PyTorchModelHubMixin):
     def refine_residual(self, hvi, residual):
         return residual
 
-    def bottleneck(self, hv_3, i_enc3):
+    def bottleneck(self, hv_3, i_enc3, *, modulate=None):
         i_enc4 = self.I_LCA3(i_enc3, hv_3)
+        if modulate is not None:
+            i_enc4 = modulate(i_enc3, i_enc4)
         hv_4 = self.HV_LCA3(hv_3, i_enc3)
 
         i_dec4 = self.I_LCA4(i_enc4, hv_4)
+        if modulate is not None:
+            i_dec4 = modulate(i_enc4, i_dec4)
         hv_4 = self.HV_LCA4(hv_4, i_enc4)
 
         return self.exchange(hv_4, i_dec4, 3)

@@ -23,11 +23,11 @@ def stable_dtype(x):
     return x.float() if x.dtype in (torch.float16, torch.bfloat16) else x
 
 
-def local_basis(rgb, intensity, order, *, orthogonal=True):
+def local_basis(rgb, intensity, order, *, orthogonal=True, equal_weights=False):
     """Centred log intensity and the part of d(log I_beta)/d(beta) orthogonal to it."""
     rgb = stable_dtype(rgb)
     light = remove_block_mean(stable_dtype(intensity).clamp_min(FLOOR).log())
-    moment = bg_brightness.channel_moment(rgb, rgb.amax(1, keepdim=True), order)
+    moment = bg_brightness.channel_moment(rgb, rgb.amax(1, keepdim=True), order, equal_weights=equal_weights)
     color = remove_block_mean(moment.log() / order)
     if orthogonal:
         energy = F.avg_pool2d(light.square(), 2)
@@ -84,12 +84,19 @@ class LocalCIDNet(bg_brightness.PowerMeanCoordinate, coordinate_pyramid.Coordina
             b = torch.zeros_like(b)
         return a, b
 
-    def estimate(self, hvi, stem, beta, rgb, *, quarter_exchange=None):
+    def local_basis(self, rgb, intensity):
+        return local_basis(rgb, intensity, self.intensity_order, orthogonal=self.orthogonal,
+                           equal_weights=self.equal_weights)
+
+    def estimate(self, hvi, stem, beta, rgb, *, quarter_exchange=None, modulate=None):
         _, hv, light, half_skip, (hv0, light0) = self.encode_stages(
-            hvi, stem, quarter_exchange=quarter_exchange)
+            hvi, stem, quarter_exchange=quarter_exchange, modulate=modulate)
         hv, light = self.up_to_half(hv, light, half_skip)
         hv_next = self.HV_LCA6(hv, light)
         light_next, message = self.I_LCA6(light, hv, return_message=True)
+        if modulate is not None:
+            # Keep the original CAB message for the local colour coefficient.
+            light_next = modulate(light, light_next)
         a, b = self.coefficients(light, hv, message)
         proposal = self.output_delta(self.HVD_block1(hv_next, hv0), self.ID_block1(light_next, light0))
         chroma, draft = (hvi + proposal).split((2, 1), 1)
@@ -104,7 +111,7 @@ class LocalCIDNet(bg_brightness.PowerMeanCoordinate, coordinate_pyramid.Coordina
         coarse_state = torch.cat((chroma, prior), 1)
         chroma = chroma + self.fine(torch.cat((hvi, coarse_state - hvi), 1))
 
-        L, C = local_basis(rgb, hvi[:, 2:], self.intensity_order, orthogonal=self.orthogonal)
+        L, C = self.local_basis(rgb, hvi[:, 2:])
         scores = expand_blocks(a) * L + expand_blocks(b) * C
         intensity = redistribute(prior, scores)
         return LocalEstimate(torch.cat((chroma, intensity), 1), draft, coarse, prior, a, b)

@@ -24,6 +24,8 @@
 
 **BG 局部亮度校正**保留逐图亮度坐标和粗校正，将 I_LCA6 的跨分支输出用于块内亮度分配。新模型不含双观测和亲和度分支。[训练、消融与逐图诊断](README-bg-local.md)
 
+**BG Local RMS 与 Dynamic** 比较等权均方根亮度、五层动态调制及两者组合，保留 I_LCA5 旁路。[训练、消融与诊断](README-bg-dynamic.md)
+
 **BG Local 逐像素 β 实验**比较像素颜色、近灰曝光参照、邻域信息、全局与局部结合及多视图一致性。[五组一键训练、验证与评测](README-bg-beta.md)
 
 **BG Local 几何响应实验**比较 Structure 与 Response 的直接组合、几何权重、分路色度交互和固定整图 β。[E0–E6 训练、评测与权重诊断](README-bg-geometry.md)
