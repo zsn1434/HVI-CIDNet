@@ -40,6 +40,7 @@ class MemoryResponseCIDNet(response.ResponseLocalCIDNet):
         self.memory_k = 8
         self.memory_temperature = .2
         self.memory_mix = 1.
+        self.memory_strength = 1.
         self.bank = None
         self.gain = nn.Parameter(torch.zeros(()))
         self.local_strength = nn.Parameter(torch.zeros(()))
@@ -54,7 +55,7 @@ class MemoryResponseCIDNet(response.ResponseLocalCIDNet):
 
     def condition(self, rgb, small=None, thumb=None, boxes=None, ids=None):
         base = self.beta(aa.thumbnail(rgb) if small is None else small)
-        if self.memory_mode == 'off':
+        if self.memory_mode == 'off' or self.memory_strength == 0:
             return base, None
         if self.bank is None:
             raise RuntimeError('Load the training bank before using memory')
@@ -63,17 +64,18 @@ class MemoryResponseCIDNet(response.ResponseLocalCIDNet):
         if thumb is None:
             thumb = thumbnail(rgb)
         result = self.bank.retrieve(thumb, ids, self.memory_k, self.memory_temperature)
-        mix = self.memory_mix * result.confidence
+        mix = self.memory_mix * self.memory_strength * result.confidence
         beta = torch.lerp(base, result.beta, mix)
         scale = None
         if self.memory_mode == 'gain':
-            scale = 1. + self.gain
+            scale = 1. + self.memory_strength * self.gain
         elif self.memory_mode in LOCAL_MODES:
             vote = self.bank.vote(thumb, beta.detach(), result)
             if self.memory_mode == 'shuffle':
                 vote = torch.roll(vote, (vote.size(2) // 2, vote.size(3) // 2), (2, 3))
             size = (rgb.size(2) // 4, rgb.size(3) // 4)
-            scale = 1. + self.gain + self.local_strength * aligned_vote(vote, boxes, size)
+            spatial = self.local_strength * aligned_vote(vote, boxes, size)
+            scale = 1. + self.memory_strength * self.gain + self.memory_strength * spatial
         if self.training:
             with torch.no_grad():
                 values = torch.stack([v.sum() for v in (base, result.beta, mix, beta, (beta - base).abs())])
@@ -115,6 +117,10 @@ def after_epoch(model, args, epoch):
 def options(parser):
     response.options(parser)
     parser.add_argument('--bank', type=Path, help='Train-only bank built with experiments.build_response_bank')
+    retrieval_options(parser)
+
+
+def retrieval_options(parser):
     parser.add_argument('--memory-mode', choices=('off', 'global', 'gain', 'joint', 'shuffle'), default='global',
                         help='Training ablation. Evaluation restores the mode from the checkpoint.')
     parser.add_argument('--memory-k', type=int, default=8)

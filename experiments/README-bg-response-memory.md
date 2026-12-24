@@ -1,5 +1,7 @@
 # BG Local Response 的全局与局部经验检索
 
+没有 Response 权重时，请用[从零训练入口](README-bg-response-scratch.md)，可在同一训练进程中自动建立固定库或定期更新库。
+
 先比较 **off 与 global**，两组都从同一个 `bg_local_response` 检查点继续训练。前者复现原模型，后者只改变逐图 β。**global 不计算局部查询，不加载局部编码器到模型，也不调整 I_LCA2 的消息强度**。原版 Response 注意力、I_LCA6 和亮度重分配在两组中都保留。
 
 ## 1　先测全局经验库

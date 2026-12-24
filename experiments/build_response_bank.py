@@ -44,6 +44,52 @@ def measure(model, encoder, low, gt, alpha):
     return row
 
 
+def collect(model, pairs, hashes, groups, protocol, alpha, *, local):
+    """Run identical train-only interventions offline and during an online refresh.
+
+    predict() explicitly sets beta and bypasses existing retrieval. The student's
+    training mode, evaluation gates and gradient settings must survive a refresh.
+    """
+    training = model.training
+    saved = model.trans.gated, model.trans.gated2, model.trans.alpha
+    try:
+        model.eval()
+        model.trans.gated = protocol == 'lolv1'
+        model.trans.gated2 = protocol == 'lolv2-real'
+        model.trans.alpha = .8 if model.trans.gated2 else 1.
+        return _collect(model, pairs, hashes, groups, protocol, alpha, local)
+    finally:
+        model.trans.gated, model.trans.gated2, model.trans.alpha = saved
+        model.train(training)
+
+
+def _collect(model, pairs, hashes, groups, protocol, alpha, local):
+    device = next(model.parameters()).device
+    n = len(pairs)
+    if len(groups.unique()) < 2:
+        raise ValueError('Need at least two distinct scene groups for leave-one-group-out retrieval')
+    data = dict(format=FORMAT, betas=BETAS, eval_protocol=protocol, alpha=alpha, hashes=hashes, groups=groups,
+                keys=torch.empty(n, 52), scores=torch.empty(n, len(BETAS)))
+    encoder = None
+    if local:
+        encoder = KeyEncoder(model)
+        cells = GRID[0] * GRID[1]
+        data.update(encoder={k: v.cpu() for k, v in encoder.state_dict().items()},
+                    local_keys=torch.empty(n, len(BETAS), cells, 144, dtype=torch.float16),
+                    gains=torch.empty(n, len(BETAS), cells))
+    print(f'Train pairs={n}, groups={len(groups.unique())}, protocol={protocol}, '
+          f'local={encoder is not None}', flush=True)
+    for i, (low, gt) in enumerate(pairs):
+        row = measure(model, encoder, low[None].to(device), gt[None].to(device), alpha)
+        for key, value in row.items():
+            data[key][i].copy_(value)
+            if not torch.isfinite(data[key][i]).all():
+                raise ValueError(f'Non-finite {key} for {pairs.pairs[i][0]}')
+        if i == 0 or (i + 1) % 10 == 0 or i + 1 == n:
+            print(f'Processed {i + 1}/{n}', flush=True)
+    return data
+
+
 def build(args):
     if args.output.exists():
         raise FileExistsError(f'Choose a new filename for the bank: {args.output}')
@@ -57,34 +103,10 @@ def build(args):
     model.to(args.device).requires_grad_(False).eval()
     protocol = config.get('eval_protocol', 'plain')
     alpha = config.get('alpha', 1.)
-    model.trans.gated = protocol == 'lolv1'
-    model.trans.gated2 = protocol == 'lolv2-real'
-    model.trans.alpha = .8 if model.trans.gated2 else 1.
     hashes = fingerprints(pairs.pairs)
     groups = scene_groups(pairs.pairs, hashes, args.scene_map)
-    n = len(pairs)
-    if len(groups.unique()) < 2:
-        raise ValueError('Need at least two distinct scene groups for leave-one-group-out retrieval')
-    data = dict(format=FORMAT, betas=BETAS, teacher_sha256=file_hash(args.checkpoint),
-                eval_protocol=protocol, alpha=alpha, hashes=hashes, groups=groups,
-                keys=torch.empty(n, 52), scores=torch.empty(n, len(BETAS)))
-    encoder = None
-    if not args.global_only:
-        encoder = KeyEncoder(model)
-        cells = GRID[0] * GRID[1]
-        data.update(encoder={k: v.cpu() for k, v in encoder.state_dict().items()},
-                    local_keys=torch.empty(n, len(BETAS), cells, 144, dtype=torch.float16),
-                    gains=torch.empty(n, len(BETAS), cells))
-    print(f'Train pairs={n}, groups={len(groups.unique())}, protocol={protocol}, '
-          f'local={encoder is not None}', flush=True)
-    for i, (low, gt) in enumerate(pairs):
-        row = measure(model, encoder, low[None].to(args.device), gt[None].to(args.device), alpha)
-        for key, value in row.items():
-            data[key][i].copy_(value)
-            if not torch.isfinite(data[key][i]).all():
-                raise ValueError(f'Non-finite {key} for {pairs.pairs[i][0]}')
-        if i == 0 or (i + 1) % 10 == 0 or i + 1 == n:
-            print(f'Processed {i + 1}/{n}', flush=True)
+    data = collect(model, pairs, hashes, groups, protocol, alpha, local=not args.global_only)
+    data['teacher_sha256'] = file_hash(args.checkpoint)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     runner.save_checkpoint(data, args.output)
     print(f'Saved {args.output} SHA-256={file_hash(args.output)}')

@@ -119,11 +119,21 @@ def load_bank(path, *, local, expected_hash=None, train=None, validation=None):
         raise ValueError('Empty Response bank')
     if train is not None and fingerprints(train.pairs) != hashes:
         raise ValueError('Train pairs or their ordering changed. Rebuild the bank.')
+    check_split(hashes, validation)
+    validate_bank(data, local)
+    return data, digest
+
+
+def check_split(hashes, validation):
     if validation is not None:
         members = {x for pair in hashes for x in pair}
         for low, gt in validation.pairs:
             if image_hash(low) in members or image_hash(gt) in members:
                 raise ValueError(f'Bank and validation/test overlap at {low.name}')
+
+
+def validate_bank(data, local):
+    n = len(data['hashes'])
     shapes = {'keys': (n, 52), 'scores': (n, 3), 'groups': (n,)}
     if local:
         if 'encoder' not in data:
@@ -133,7 +143,6 @@ def load_bank(path, *, local, expected_hash=None, train=None, validation=None):
     for name, shape in shapes.items():
         if data[name].shape != shape or not torch.isfinite(data[name]).all():
             raise ValueError(f'Invalid bank field {name}, expected finite values of shape {shape}')
-    return data, digest
 
 
 class ExperienceBank(nn.Module):
