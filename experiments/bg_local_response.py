@@ -24,6 +24,14 @@ def coordinate_response(hvi, rgb, order, mode='joint'):
     return stats, response_weight(stats, mode)
 
 
+def weighted_lca(block, x, y, weight, branch):
+    """Preserve the two CIDNet residual conventions and expose the CAB message."""
+    message = response_cab(block.ffn, block.norm(x), block.norm(y), weight)
+    x = x + message
+    detail = block.gdfn(block.norm(x))
+    return (x + detail if branch == 'i' else detail), message
+
+
 class ResponseLocalCIDNet(bg_local.LocalCIDNet):
     def __init__(self):
         super().__init__()
@@ -38,9 +46,7 @@ class ResponseLocalCIDNet(bg_local.LocalCIDNet):
         def update(block, x, y, branch):
             if self.response_branch not in ('both', branch):
                 return block(x, y)
-            x = x + response_cab(block.ffn, block.norm(x), block.norm(y), weight)
-            detail = block.gdfn(block.norm(x))
-            return x + detail if branch == 'i' else detail
+            return weighted_lca(block, x, y, weight, branch)[0]
 
         return hv, light, update(self.HV_LCA2, hv, light, 'hv'), update(self.I_LCA2, light, hv, 'i')
 

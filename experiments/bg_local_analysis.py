@@ -10,6 +10,7 @@ from torch.utils.data import DataLoader
 from experiments import (
     bg_beta,
     bg_local,
+    bg_local_direction,
     bg_local_dynamic,
     bg_local_gamma,
     bg_local_geometry,
@@ -37,7 +38,11 @@ def analyze_image(model, low, target, *, check_gate=False):
     hvi, stem, beta, rgb, *color_params = model.input_features(padded_input(low))
     geometry = isinstance(model, bg_local_geometry.GeometryLocalCIDNet)
     dynamic = isinstance(model, bg_local_dynamic.DynamicLocalCIDNet)
-    if geometry:
+    direction = isinstance(model, bg_local_direction.DirectionLocalCIDNet)
+    if direction:
+        inputs = (hvi, stem, beta, rgb, *color_params)
+        est, stages = model.estimate_with_stages(*inputs)
+    elif geometry:
         est, guide, gate = model.estimate_with_guide(hvi, stem, beta, rgb)
     elif dynamic:
         context = color_params.pop()
@@ -56,7 +61,24 @@ def analyze_image(model, low, target, *, check_gate=False):
     if isinstance(model, bg_beta.BetaCIDNet):
         row.update(beta_spatial_std=values.std(unbiased=False).item(), beta_min=values.min().item(),
                    beta_max=values.max().item())
-    if color_params:
+    if direction:
+        weights = color_params[0]
+        pred, scale, raw = model.reconstruction(est.state, beta, weights)
+        pred = pred[..., :h, :w]
+        row['axis_floor_fraction'] = (scale[..., :h, :w] < bg_local_direction.MIN_SCALE).float().mean().item()
+        row['clip_fraction'] = (raw[..., :h, :w] > 1.).float().mean().item()
+        row['readout_loss'] = bg_local_direction.readout_loss(stages, padded_input(target)).item()
+        for level, stage in enumerate(stages, 1):
+            row[f'lca{level}_abs_drift'] = stage.drift.abs().mean().item()
+            row[f'lca{level}_gate_mean'] = stage.gate.mean().item()
+            row[f'lca{level}_gate_std'] = stage.gate.std(unbiased=False).item()
+        if check_gate:
+            for mode in ('off', 'constant', 'shuffle'):
+                changed, _ = model.estimate_with_stages(*inputs, drift_mode=mode)
+                alt = model.decode_color(changed.state, beta, weights)[..., :h, :w]
+                row[f'gate_{mode}_rgb_mae'] = float(255 * (alt - target).abs().mean())
+                row[f'gate_{mode}_output_change'] = float(255 * (alt - pred).abs().mean())
+    elif color_params:
         row['gamma'] = color_params[0].item()
     if dynamic:
         for channels, gain in model.modulation_gains(beta, context).items():
@@ -106,10 +128,11 @@ def main():
     parser.add_argument('--eval-protocol', choices=('plain', 'lolv1', 'lolv2-real'), default='plain')
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     parser.add_argument('--check-gate', action='store_true',
-                        help='E3–E6: also evaluate zero and spatially shifted LCA2 weights')
+                        help='Intervene on Geometry LCA2 or Direction E6 gates using the same weights')
     args = parser.parse_args()
     ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=True)
     models = {bg_beta.VARIANT: (bg_beta.BetaCIDNet, bg_beta.configure),
+              bg_local_direction.VARIANT: (bg_local_direction.DirectionLocalCIDNet, bg_local_direction.configure),
               bg_local_dynamic.VARIANT: (bg_local_dynamic.DynamicLocalCIDNet, bg_local_dynamic.configure),
               bg_local_rms.VARIANT: (bg_local_rms.RMSLocalCIDNet, bg_local_rms.configure),
               bg_local_geometry.VARIANT: (bg_local_geometry.GeometryLocalCIDNet, bg_local_geometry.configure),
@@ -119,8 +142,9 @@ def main():
               bg_local_structure.VARIANT: (bg_local_structure.StructureLocalCIDNet, bg_local_structure.configure)}
     if ckpt['variant'] not in models:
         parser.error(f"Expected a BG Local checkpoint, found {ckpt['variant']}")
-    if args.check_gate and ckpt['variant'] != bg_local_geometry.VARIANT:
-        parser.error('--check-gate is for BG Local geometry checkpoints')
+    direction_e6 = ckpt['variant'] == bg_local_direction.VARIANT and ckpt['config']['scheme'] == 'e6'
+    if args.check_gate and ckpt['variant'] != bg_local_geometry.VARIANT and not direction_e6:
+        parser.error('--check-gate requires BG Local Geometry or Direction E6')
     model_class, configure = models[ckpt['variant']]
     model = model_class().to(args.device).eval()
     model.load_state_dict(ckpt['model'])
@@ -141,6 +165,8 @@ def main():
     }
     if isinstance(model, (bg_beta.BetaCIDNet, bg_local_geometry.GeometryLocalCIDNet)):
         report['scheme'] = model.scheme
+    if isinstance(model, bg_local_direction.DirectionLocalCIDNet):
+        report.update(scheme=model.scheme, anchor_window=model.anchor_window, drift_mode=model.drift_mode)
     if isinstance(model, bg_local_dynamic.DynamicLocalCIDNet):
         report.update(equal_weights=model.equal_weights, condition_mode=model.condition_mode,
                       modulation_strength=model.modulation_strength)

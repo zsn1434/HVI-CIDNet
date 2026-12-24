@@ -26,9 +26,13 @@ def stable_dtype(x):
 def local_basis(rgb, intensity, order, *, orthogonal=True, equal_weights=False):
     """Centred log intensity and the part of d(log I_beta)/d(beta) orthogonal to it."""
     rgb = stable_dtype(rgb)
-    light = remove_block_mean(stable_dtype(intensity).clamp_min(FLOOR).log())
     moment = bg_brightness.channel_moment(rgb, rgb.amax(1, keepdim=True), order, equal_weights=equal_weights)
-    color = remove_block_mean(moment.log() / order)
+    return centered_basis(intensity, moment.log() / order, orthogonal=orthogonal)
+
+
+def centered_basis(intensity, response, *, orthogonal=True):
+    light = remove_block_mean(stable_dtype(intensity).clamp_min(FLOOR).log())
+    color = remove_block_mean(stable_dtype(response))
     if orthogonal:
         energy = F.avg_pool2d(light.square(), 2)
         cross = F.avg_pool2d(light * color, 2)
@@ -97,6 +101,13 @@ class LocalCIDNet(bg_brightness.PowerMeanCoordinate, coordinate_pyramid.Coordina
         if modulate is not None:
             # Keep the original CAB message for the local colour coefficient.
             light_next = modulate(light, light_next)
+        return self.refine_local(hvi, rgb, (hv0, light0), (hv, light), (hv_next, light_next), message)
+
+    def refine_local(self, hvi, rgb, skip, before, after, message):
+        """Shared coarse correction and local redistribution after the last LCA."""
+        hv0, light0 = skip
+        hv, light = before
+        hv_next, light_next = after
         a, b = self.coefficients(light, hv, message)
         proposal = self.output_delta(self.HVD_block1(hv_next, hv0), self.ID_block1(light_next, light0))
         chroma, draft = (hvi + proposal).split((2, 1), 1)
@@ -124,6 +135,11 @@ def local_loss(model, est, beta, target, objective, args, *color_params):
     loss = sum(objective(model, model.decode_color(est.state, beta, *color_params), target))
     with torch.no_grad():
         target_i = model.target_intensity(target, beta.detach())
+    return add_local_losses(loss, est, target_i, args)
+
+
+def add_local_losses(loss, est, target_i, args):
+    with torch.no_grad():
         coarse_target = F.avg_pool2d(target_i - est.draft, 2)
     if args.coarse_loss_weight:
         loss = loss + args.coarse_loss_weight * F.smooth_l1_loss(est.coarse, coarse_target, beta=0.05)
@@ -152,6 +168,10 @@ def backward(model, low, small, target, objective, args):
 
 def local_options(parser):
     bg_brightness.coordinate_options(parser, interpolations=('geometric',))
+    correction_options(parser)
+
+
+def correction_options(parser):
     parser.add_argument('--local-mode', choices=('joint', 'contrast-only', 'color-only', 'off'), default='joint')
     parser.add_argument('--b-source', choices=('lca', 'intensity', 'hvi'), default='lca',
                         help='Source for b only. The backbone always retains both LCA paths.')
@@ -169,6 +189,10 @@ def options(parser):
 
 def configure(model, config):
     bg_brightness.configure_coordinate(model, config)
+    configure_correction(model, config)
+
+
+def configure_correction(model, config):
     for key in LOSS_KEYS:
         if not math.isfinite(config[key]) or config[key] < 0:
             raise ValueError(f'{key} must be finite and nonnegative')
