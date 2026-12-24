@@ -42,7 +42,7 @@ class OnlineResponseCIDNet(memory.MemoryResponseCIDNet):
         bank = None
         if data is not None:
             local = 'encoder' in data
-            validate_bank(data, local)
+            validate_bank(data, local, getattr(self, 'probe_sites', ()))
             bank = ExperienceBank(self, data, local=local).to(self.gain.device)
         self.entries, self.bank = data, bank
 
@@ -57,9 +57,9 @@ class OnlineResponseCIDNet(memory.MemoryResponseCIDNet):
         self.install(state['entries'])
 
 
-def options(parser):
+def options(parser, *, all_lca=False):
     response.options(parser)
-    memory.retrieval_options(parser)
+    memory.retrieval_options(parser, all_lca=all_lca)
     parser.add_argument('--online-warmup', type=int, help='Train without memory first (default 10 for full runs)')
     parser.add_argument('--online-refresh', type=int, default=50, help='Refresh interval in epochs, 0 freezes first bank')
     parser.add_argument('--online-ramp', type=int, default=10, help='Epochs to reach full retrieval strength')

@@ -33,6 +33,9 @@ def measure(model, encoder, low, gt, alpha):
         if encoder is None:
             continue
         keys.append(encoder(small, beta)[0])
+        if getattr(model, 'probe_sites', ()):
+            gains.append(model.measure_sites(small, target, beta, alpha))
+            continue
         errors = []
         for scale in (.9, 1.1):
             pred = (alpha * predict(model, small, beta, scale)).clamp(0., 1.)
@@ -77,6 +80,9 @@ def _collect(model, pairs, hashes, groups, protocol, alpha, local):
         data.update(encoder={k: v.cpu() for k, v in encoder.state_dict().items()},
                     local_keys=torch.empty(n, len(BETAS), cells, 144, dtype=torch.float16),
                     gains=torch.empty(n, len(BETAS), cells))
+        if getattr(model, 'probe_sites', ()):
+            data['sites'] = model.probe_sites
+            data['gains'] = torch.empty(n, len(BETAS), cells, len(model.probe_sites))
     print(f'Train pairs={n}, groups={len(groups.unique())}, protocol={protocol}, '
           f'local={encoder is not None}', flush=True)
     for i, (low, gt) in enumerate(pairs):

@@ -26,7 +26,8 @@ def coordinate_response(hvi, rgb, order, mode='joint'):
 
 def weighted_lca(block, x, y, weight, branch, message_scale=None):
     """Preserve the two CIDNet residual conventions and expose the CAB message."""
-    message = response_cab(block.ffn, block.norm(x), block.norm(y), weight)
+    nx, ny = block.norm(x), block.norm(y)
+    message = block.ffn(nx, ny) if weight is None else response_cab(block.ffn, nx, ny, weight)
     if message_scale is not None:
         message = message * message_scale
     x = x + message

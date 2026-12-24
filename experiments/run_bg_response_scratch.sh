@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: bash experiments/run_bg_response_scratch.sh {train|resume|eval} {real|v1|syn} DATA_DIR OUT_DIR {fixed|online|offline} {off|global|gain|joint|shuffle} [extra options]"
+  echo "Usage: bash experiments/run_bg_response_scratch.sh {train|resume|eval} {real|v1|syn} DATA_DIR OUT_DIR {fixed|online|offline} {off|global|gain|joint|shuffle|all-lca} [extra options]"
   echo "Fixed builds once after warmup. Online refreshes periodically. Both start with an empty bank."
   echo "Offline uses BG_BANK or the bank built by run_bg_response_memory.sh."
 }
@@ -24,6 +24,7 @@ test=${BG_TEST:-$data/Test}
 
 case "$mode" in
   off|global|gain|joint|shuffle) ;;
+  all-lca) [[ $source == online ]] || { usage >&2; exit 2; } ;;
   *) usage >&2; exit 2 ;;
 esac
 memory=()
@@ -35,6 +36,7 @@ case "$source" in
     fi ;;
   fixed|online)
     module=experiments.bg_local_response_online
+    if [[ $mode == all-lca ]]; then module=experiments.bg_local_response_all_lca; fi
     if [[ $source == fixed && $action != eval ]]; then memory=(--online-refresh 0); fi ;;
   *) usage >&2; exit 2 ;;
 esac

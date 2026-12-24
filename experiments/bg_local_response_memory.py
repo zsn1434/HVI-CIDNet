@@ -73,14 +73,25 @@ class MemoryResponseCIDNet(response.ResponseLocalCIDNet):
             vote = self.bank.vote(thumb, beta.detach(), result)
             if self.memory_mode == 'shuffle':
                 vote = torch.roll(vote, (vote.size(2) // 2, vote.size(3) // 2), (2, 3))
-            size = (rgb.size(2) // 4, rgb.size(3) // 4)
-            spatial = self.local_strength * aligned_vote(vote, boxes, size)
-            scale = 1. + self.memory_strength * self.gain + self.memory_strength * spatial
+            scale = self.local_scales(rgb, vote, boxes)
         if self.training:
             with torch.no_grad():
                 values = torch.stack([v.sum() for v in (base, result.beta, mix, beta, (beta - base).abs())])
                 self.totals = values if self.totals is None else self.totals + values
         return beta, scale
+
+    def local_scales(self, rgb, vote, boxes):
+        size = (rgb.size(2) // 4, rgb.size(3) // 4)
+        spatial = self.local_strength * aligned_vote(vote, boxes, size)
+        return 1. + self.memory_strength * self.gain + self.memory_strength * spatial
+
+    def modulation_stats(self):
+        stats = {}
+        if self.memory_mode != 'global':
+            stats['message_gain'] = self.gain.item()
+        if self.memory_mode in LOCAL_MODES:
+            stats['local_strength'] = self.local_strength.item()
+        return stats
 
     def restore(self, rgb, *context):
         beta, scale = self.condition(rgb, *context)
@@ -107,10 +118,7 @@ def after_epoch(model, args, epoch):
     keys = ('beta_cnn', 'beta_bank', 'memory_weight', 'beta_fused', 'beta_abs_shift')
     stats = dict(zip(keys, (model.totals / len(model.bank.keys)).tolist()))
     model.totals = None
-    if model.memory_mode != 'global':
-        stats['message_gain'] = model.gain.item()
-    if model.memory_mode in LOCAL_MODES:
-        stats['local_strength'] = model.local_strength.item()
+    stats.update(model.modulation_stats())
     return stats
 
 
@@ -120,8 +128,9 @@ def options(parser):
     retrieval_options(parser)
 
 
-def retrieval_options(parser):
-    parser.add_argument('--memory-mode', choices=('off', 'global', 'gain', 'joint', 'shuffle'), default='global',
+def retrieval_options(parser, *, all_lca=False):
+    choices = ('all-lca',) if all_lca else ('off', 'global', 'gain', 'joint', 'shuffle')
+    parser.add_argument('--memory-mode', choices=choices, default='all-lca' if all_lca else 'global',
                         help='Training ablation. Evaluation restores the mode from the checkpoint.')
     parser.add_argument('--memory-k', type=int, default=8)
     parser.add_argument('--memory-temperature', type=float, default=.2, help='Anchor softmax temperature in dB')
@@ -137,7 +146,7 @@ def configure(model, config):
         raise ValueError('Use --memory-k >= 1 and a finite positive --memory-temperature')
     if not 0 <= model.memory_mix <= 1:
         raise ValueError('--memory-mix must be in [0, 1]')
-    model.gain.requires_grad_(model.memory_mode in ('gain', *LOCAL_MODES))
+    model.gain.requires_grad_(model.memory_mode in ('gain', 'joint', 'shuffle'))
     model.local_strength.requires_grad_(model.memory_mode in LOCAL_MODES)
 
 

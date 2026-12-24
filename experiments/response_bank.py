@@ -15,7 +15,7 @@ from net.CIDNet import CIDNet
 
 
 FORMAT = 'bg_local_response_bank_v1'
-LOCAL_MODES = ('joint', 'shuffle')
+LOCAL_MODES = ('joint', 'shuffle', 'all-lca')
 
 
 def file_hash(path):
@@ -132,14 +132,17 @@ def check_split(hashes, validation):
                 raise ValueError(f'Bank and validation/test overlap at {low.name}')
 
 
-def validate_bank(data, local):
+def validate_bank(data, local, sites=()):
+    if tuple(data.get('sites', ())) != sites:
+        raise ValueError('LCA site layout does not match the bank')
     n = len(data['hashes'])
     shapes = {'keys': (n, 52), 'scores': (n, 3), 'groups': (n,)}
     if local:
         if 'encoder' not in data:
             raise ValueError('Local retrieval needs a full bank. Rebuild without --global-only.')
         cells = GRID[0] * GRID[1]
-        shapes.update(local_keys=(n, 3, cells, 144), gains=(n, 3, cells))
+        layout = (n, len(BETAS), cells)
+        shapes.update(local_keys=(*layout, 144), gains=(*layout, len(sites)) if sites else layout)
     for name, shape in shapes.items():
         if data[name].shape != shape or not torch.isfinite(data[name]).all():
             raise ValueError(f'Invalid bank field {name}, expected finite values of shape {shape}')

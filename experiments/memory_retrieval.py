@@ -109,8 +109,11 @@ def local_vote(query, beta, index, valid, bank_keys, gains):
     query = F.normalize(query.float(), dim=-1)
     position = beta.float().reshape(-1, 1).clamp(0., 1.) * (len(BETAS) - 1)
     left = position.long().clamp_max(len(BETAS) - 2)
-    fraction = (position - left).unsqueeze(-1)
-    total = query.new_zeros(query.shape[:2])
+    # Reuse exactly the same nearest regions for every intervention in the bank.
+    if gains.ndim == 3:
+        gains = gains.unsqueeze(-1)
+    fraction = (position - left)[:, :, None, None]
+    total = query.new_zeros((*query.shape[:2], gains.size(-1)))
     magnitude = torch.zeros_like(total)
 
     def matched(ids, anchor):
@@ -119,15 +122,17 @@ def local_vote(query, beta, index, valid, bank_keys, gains):
         # A zero feature in a black region does not define a cosine direction.
         similarity.masked_fill_(~references.any(-1).unsqueeze(-2), -torch.inf)
         best, match = similarity.max(-1)
-        return gains[ids, anchor].float().gather(-1, match).masked_fill(~best.isfinite(), 0.)
+        take = match.unsqueeze(-1).expand(-1, -1, -1, gains.size(-1))
+        return gains[ids, anchor].float().gather(2, take).masked_fill(~best.isfinite().unsqueeze(-1), 0.)
 
     # Bound the number of B x K pairs in the dense region-similarity tensor.
     step = max(1, 32 // len(query))
     for start in range(0, index.shape[1], step):
         ids = index[:, start:start + step]
         values = torch.lerp(matched(ids, left), matched(ids, left + 1), fraction)
-        values = values.masked_fill(~valid[:, start:start + step, None], 0.)
+        values = values.masked_fill(~valid[:, start:start + step, None, None], 0.)
         total += values.sum(1)
         magnitude += values.abs().sum(1)
-    vote = total / (magnitude + .001 * valid.sum(1, keepdim=True)).clamp_min(1.e-8)
-    return vote.masked_fill(~query.any(-1), 0.).reshape(len(query), 1, *GRID)
+    vote = total / (magnitude + .001 * valid.sum(1)[:, None, None]).clamp_min(1.e-8)
+    vote = vote.masked_fill(~query.any(-1, keepdim=True), 0.)
+    return vote.transpose(1, 2).reshape(len(query), gains.size(-1), *GRID)
