@@ -44,6 +44,8 @@ Previous Version: [You Only Need One Color Space: An Efficient Network for Low-l
 
 **BG Local RMS 与 Dynamic** 分别测试等权均方根亮度和五层亮度特征调制。保留 I_LCA5 旁路。[一键训练、组合实验与评测](experiments/README-bg-dynamic.md)
 
+**BG Local Response 经验检索**支持只用全局库连续融合 β，也可加入局部检索调制 I_LCA2。[建库、训练及消融对照](experiments/README-bg-response-memory.md) · [启动脚本](experiments/run_bg_response_memory.sh)
+
 **BG Local 双向 LCA 实验**提供结构引导与坐标响应两个独立版本，支持从原版 joint 启动。[训练、诊断和消融](experiments/README-bg-local-guides.md) · [启动脚本](experiments/run_bg_local_guides.sh)
 
 **BG 升级**提供多尺度方向传播、I/HV 跳连可靠度、双观测粗亮度校正及三项合成的独立入口。[训练与评测](experiments/README-bg-upgrade.md)

@@ -185,7 +185,7 @@ def save_checkpoint(state, path):
 
 def main(variant, model_class, backward, add_options=None, *, configure=None,
          resume_keys=(), train_dataset=None, evaluation_predictor=None, init_variant=None, prepare_train=None,
-         before_epoch=None, after_epoch=None):
+         before_epoch=None, after_epoch=None, setup_run=None):
     parser = argparse.ArgumentParser(description=f'HVI experiment {variant}')
     parser.add_argument('command', choices=['train', 'eval'])
     parser.add_argument('--train-dir', type=Path)
@@ -254,6 +254,8 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
         checkpoint = load_model(args.checkpoint, model, variant)
         if configure:
             configure(model, checkpoint["config"])
+        if setup_run:
+            setup_run(model, args, checkpoint["config"], validation)
         predict = evaluation_predictor(model, validation, device, args) if evaluation_predictor else None
         print(json.dumps(evaluate(model, validation, device, lpips_net, args.alpha,
                                   args.eval_protocol, args.gt_mean, predict)))
@@ -261,6 +263,8 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
 
     if configure:
         configure(model, vars(args))
+    if setup_run:
+        setup_run(model, args, vars(args), validation)
     train = (train_dataset(args) if train_dataset else
              Pairs(args.train_dir, args.crop, full_image_training=args.crop == 0))
     out = args.out or Path('results/experiments') / args.train_dir.parent.name / variant

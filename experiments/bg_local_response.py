@@ -24,9 +24,11 @@ def coordinate_response(hvi, rgb, order, mode='joint'):
     return stats, response_weight(stats, mode)
 
 
-def weighted_lca(block, x, y, weight, branch):
+def weighted_lca(block, x, y, weight, branch, message_scale=None):
     """Preserve the two CIDNet residual conventions and expose the CAB message."""
     message = response_cab(block.ffn, block.norm(x), block.norm(y), weight)
+    if message_scale is not None:
+        message = message * message_scale
     x = x + message
     detail = block.gdfn(block.norm(x))
     return (x + detail if branch == 'i' else detail), message
@@ -41,20 +43,23 @@ class ResponseLocalCIDNet(bg_local.LocalCIDNet):
     def guidance(self, hvi, rgb):
         return coordinate_response(hvi, rgb, self.intensity_order, self.response_mode)
 
-    def exchange_response(self, hv, light, hvi, *, weight):
+    def exchange_response(self, hv, light, hvi, *, weight, message_scale=None):
         # Keep CIDNet's two distinct residual conventions and the original bottleneck inputs.
         def update(block, x, y, branch):
             if self.response_branch not in ('both', branch):
                 return block(x, y)
-            return weighted_lca(block, x, y, weight, branch)[0]
+            scale = message_scale if branch == 'i' else None
+            return weighted_lca(block, x, y, weight, branch, scale)[0]
 
         return hv, light, update(self.HV_LCA2, hv, light, 'hv'), update(self.I_LCA2, light, hv, 'i')
 
-    def estimate(self, hvi, stem, beta, rgb):
+    def estimate(self, hvi, stem, beta, rgb, *, message_scale=None):
+        if message_scale is not None and (self.response_mode == 'off' or self.response_branch == 'hv'):
+            raise ValueError('Scaling requires an active I_LCA2 response')
         exchange = None
         if self.response_mode != 'off':
             _, weight = self.guidance(hvi, rgb)
-            exchange = partial(self.exchange_response, weight=weight)
+            exchange = partial(self.exchange_response, weight=weight, message_scale=message_scale)
         return super().estimate(hvi, stem, beta, rgb, quarter_exchange=exchange)
 
 
