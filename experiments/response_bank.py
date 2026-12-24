@@ -15,7 +15,7 @@ from net.CIDNet import CIDNet
 
 
 FORMAT = 'bg_local_response_bank_v1'
-LOCAL_MODES = ('joint', 'shuffle', 'all-lca')
+LOCAL_MODES = ('joint', 'shuffle', 'all-lca', 'lca2')
 
 
 def file_hash(path):

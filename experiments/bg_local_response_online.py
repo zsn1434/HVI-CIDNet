@@ -1,4 +1,4 @@
-"""Random-init Response with a train-only bank refreshed by the current model."""
+"""Scratch or warm-started Response with a train-only bank refreshed by the current model."""
 import hashlib
 import json
 import warnings
@@ -60,7 +60,7 @@ class OnlineResponseCIDNet(memory.MemoryResponseCIDNet):
 def options(parser, *, all_lca=False):
     response.options(parser)
     memory.retrieval_options(parser, all_lca=all_lca)
-    parser.add_argument('--online-warmup', type=int, help='Train without memory first (default 10 for full runs)')
+    parser.add_argument('--online-warmup', type=int, help='Epochs without memory (default 0 with a Response checkpoint, 10 for full scratch runs)')
     parser.add_argument('--online-refresh', type=int, default=50, help='Refresh interval in epochs, 0 freezes first bank')
     parser.add_argument('--online-ramp', type=int, default=10, help='Epochs to reach full retrieval strength')
     parser.add_argument('--online-history', type=float, default=.25, help='Fraction of old scores/gains to retain')
@@ -69,7 +69,7 @@ def options(parser, *, all_lca=False):
 
 def setup_run(model, args, config, validation):
     if args.init or args.shuffle_beta:
-        raise ValueError('Online training starts from scratch. Do not use --init or --shuffle-beta.')
+        raise ValueError('Use scratch initialization or a supported Response checkpoint. Do not use --init or --shuffle-beta.')
     if model.memory_mode == 'off':
         return
     if args.command == 'eval':
@@ -80,10 +80,13 @@ def setup_run(model, args, config, validation):
               f'strength={model.memory_strength:.3f}', flush=True)
         return
 
+    warm = getattr(args, 'source_checkpoint', None) is not None
     if args.online_warmup is None:
-        args.online_warmup = min(10, max(1, args.epochs // 10))
-    if args.online_warmup < 1 or args.online_refresh < 0 or args.online_ramp < 1:
-        raise ValueError('Use warmup >= 1, refresh >= 0 and ramp >= 1')
+        args.online_warmup = 0 if warm else min(10, max(1, args.epochs // 10))
+    if args.online_warmup == 0 and not (warm or getattr(args, 'resume', False)):
+        raise ValueError('Use warmup >= 1 when training from scratch')
+    if args.online_warmup < 0 or args.online_refresh < 0 or args.online_ramp < 1:
+        raise ValueError('Use warmup >= 0, refresh >= 0 and ramp >= 1')
     if not 0 <= args.online_history < 1:
         raise ValueError('--online-history must be in [0, 1)')
     if args.online_warmup >= args.epochs:

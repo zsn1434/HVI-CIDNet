@@ -44,7 +44,7 @@ Previous Version: [You Only Need One Color Space: An Efficient Network for Low-l
 
 **BG Local RMS 与 Dynamic** 分别测试等权均方根亮度和五层亮度特征调制。保留 I_LCA5 旁路。[一键训练、组合实验与评测](experiments/README-bg-dynamic.md)
 
-**BG Local Response 三组实验**包括 Warm Global、Online Global 和 Online 全层 LCA。后者用一套检索键分别调制 11 个有效交互位置。[建库、训练、评测与对比](experiments/README-bg-response-three.md) · [统一启动脚本](experiments/run_bg_response_three.sh)
+**BG Local Response 三组动态实验**均更新全局 β 和局部经验。Warm LCA2 从已有 Response 权重起步，Online LCA2 和 Online 全层 LCA 从零训练，分别调制 LCA2 双分支和全部 11 个有效位置。[建库、训练、评测与对比](experiments/README-bg-response-three.md) · [统一启动脚本](experiments/run_bg_response_three.sh)
 
 **BG Local Response 从零训练**支持自动建库后固定、定期更新和已有离线库对照，可独立关闭局部经验。[训练及指标对比](experiments/README-bg-response-scratch.md) · [启动脚本](experiments/run_bg_response_scratch.sh)
 

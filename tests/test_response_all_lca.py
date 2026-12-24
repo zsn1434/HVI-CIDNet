@@ -12,12 +12,13 @@ from experiments import response_bank as bank
 from experiments.memory_retrieval import local_vote, patches
 
 
-def make_student():
+def make_student(mode='all-lca'):
     parser = argparse.ArgumentParser()
     all_lca.options(parser)
-    args = parser.parse_args(['--online-warmup', '1', '--online-ramp', '1', '--online-refresh', '2'])
+    args = parser.parse_args(['--memory-mode', mode, '--online-warmup', '1',
+                              '--online-ramp', '1', '--online-refresh', '2'])
     args.eval_protocol, args.alpha = 'plain', 1.
-    model = all_lca.AllLCACIDNet()
+    model = all_lca.LCA2CIDNet() if mode == 'lca2' else all_lca.AllLCACIDNet()
     all_lca.configure(model, vars(args))
     return model, args
 
@@ -65,6 +66,67 @@ class AllLCATest(unittest.TestCase):
                 error.append(patches((out - target).square().mean(1, keepdim=True))[0, :, 0])
             ref = 10 * ((error[0] + 1.e-10) / (error[1] + 1.e-10)).log10()
             torch.testing.assert_close(labels[:, all_lca.SITES.index(site)], ref, rtol=1.e-4, atol=5.e-4)
+
+    @torch.no_grad()
+    def test_two_site_probe_matches_columns_of_the_full_bank(self):
+        m, _ = make_student('lca2')
+        full = self.model.eval()
+        m.eval()
+        m.load_state_dict({k: v for k, v in full.state_dict().items() if k != 'local_strength'}, strict=False)
+        self.assertEqual(m.probe_sites, ('I_LCA2', 'HV_LCA2'))
+        target = self.rgb * 1.4
+        pair = m.measure_sites(self.rgb, target, self.beta, 1.)
+        all_scores = full.measure_sites(self.rgb, target, self.beta, 1.)
+        columns = [full.probe_sites.index(s) for s in m.probe_sites]
+        self.assertEqual(pair.shape, (150, 2))
+        torch.testing.assert_close(pair, all_scores[:, columns], rtol=0, atol=0)
+        factors = {'I_LCA2': .93, 'HV_LCA2': 1.08}
+        expected = {s: factors.get(s, 1.) for s in full.probe_sites}
+        torch.testing.assert_close(builder.predict(m, self.rgb, self.beta, factors),
+                                   builder.predict(full, self.rgb, self.beta, expected), rtol=0, atol=0)
+
+    def test_two_site_gradients_and_neutral_start(self):
+        m, _ = make_student('lca2')
+        m.memory_strength = 1.
+        scales = m.local_scales(self.rgb, torch.randn(1, 2, 10, 15), None)
+        self.assertEqual(set(scales), {'I_LCA2', 'HV_LCA2'})
+        expected = builder.predict(m, self.rgb, self.beta)
+        pred = builder.predict(m, self.rgb, self.beta, scales)
+        torch.testing.assert_close(pred, expected, rtol=0, atol=0)
+        (pred * torch.randn_like(pred)).sum().backward()
+        self.assertEqual(m.local_strength.grad.shape, (2,))
+        self.assertTrue(m.local_strength.grad.isfinite().all())
+        self.assertTrue(m.local_strength.grad.ne(0).all())
+
+    def test_response_start_collects_at_epoch_one_and_refreshes_two_sites(self):
+        m, args = make_student('lca2')
+        args.online_warmup = 0
+        args.command, args.init, args.shuffle_beta = 'train', None, False
+        with self.assertRaisesRegex(ValueError, 'scratch'):
+            online.setup_run(m, args, vars(args), None)
+        m.train_pairs = [(self.rgb[0], self.rgb[0] * 1.5), (self.rgb[0] * .65, self.rgb[0])]
+        m.train_hashes = [('a', 'b'), ('c', 'd')]
+        m.train_groups = torch.arange(2)
+        with patch.object(bank, 'THUMB', (24, 32)):
+            online.before_epoch(m, args, 1)
+            old = m.entries
+            self.assertEqual(m.memory_strength, 1.)
+            self.assertEqual(old['sites'], m.probe_sites)
+            self.assertEqual(old['gains'].shape, (2, 3, 150, 2))
+            online.before_epoch(m, args, 2)
+            self.assertIs(m.entries, old)
+            with torch.no_grad():
+                next(m.HVE_block1.parameters()).add_(.001)
+            online.before_epoch(m, args, 3)
+            self.assertEqual(m.last_refresh, 3)
+            for key in ('scores', 'gains', 'local_keys'):
+                self.assertFalse(torch.equal(m.entries[key], old[key]), key)
+            restored, _ = make_student('lca2')
+            restored.load_state_dict(m.state_dict())
+            self.assertEqual(restored.last_refresh, 3)
+            torch.testing.assert_close(restored.bank.gains, m.bank.gains)
+            with self.assertRaisesRegex(ValueError, 'layout'):
+                self.model.install(m.entries)
 
     def test_location_alignment_ranges_and_gradients(self):
         m = self.model.train()

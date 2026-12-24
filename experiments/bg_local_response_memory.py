@@ -129,7 +129,7 @@ def options(parser):
 
 
 def retrieval_options(parser, *, all_lca=False):
-    choices = ('all-lca',) if all_lca else ('off', 'global', 'gain', 'joint', 'shuffle')
+    choices = ('all-lca', 'lca2') if all_lca else ('off', 'global', 'gain', 'joint', 'shuffle')
     parser.add_argument('--memory-mode', choices=choices, default='all-lca' if all_lca else 'global',
                         help='Training ablation. Evaluation restores the mode from the checkpoint.')
     parser.add_argument('--memory-k', type=int, default=8)
