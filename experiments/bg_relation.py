@@ -127,12 +127,12 @@ class RelationCIDNet(ay.AdaptiveCoordinateCIDNet):
         radial = torch.maximum(scale * resize(delta, low.shape[-2:]), -radius)
         return axis * radial, votes
 
-    def restore(self, hvi, proposal, beta, low):
+    def coarse_state(self, hvi, proposal, beta, low):
         draft = hvi + proposal
         pooled = F.avg_pool2d(torch.cat((hvi, proposal), 1), 2)
         delta_hv, delta_i = self.coarse(pooled).split((2, 1), 1)
         delta_i = delta_i + self.coarse_guide(pooled)
-        exposure = color = None
+        exposure = None
         if self.design.coarse:
             with torch.no_grad():
                 draft_y = ay.luma(self.decode_color(draft, beta, apply_gates=False))
@@ -142,12 +142,21 @@ class RelationCIDNet(ay.AdaptiveCoordinateCIDNet):
         size = low.shape[-2:]
         ic = draft[:, 2:] + (expand_blocks(delta_i) + remove_block_mean(resize(delta_i, size)))
         hvc = draft[:, :2] + resize(delta_hv, size)
-        coarse = torch.cat((hvc, ic), 1)
+        return torch.cat((hvc, ic), 1), exposure
+
+    def fine_state(self, hvi, coarse, beta, low):
+        hvc, ic = coarse.split((2, 1), 1)
+        color = None
         detail = self.fine(torch.cat((hvi, coarse - hvi), 1))
         if self.design.fine:
             update, color = self.color_update(low, hvi, coarse, beta)
             detail = detail + update
-        rgb = self.decode_color(torch.cat((hvc + detail, ic), 1), beta)
+        return torch.cat((hvc + detail, ic), 1), color
+
+    def restore(self, hvi, proposal, beta, low):
+        coarse, exposure = self.coarse_state(hvi, proposal, beta, low)
+        state, color = self.fine_state(hvi, coarse, beta, low)
+        rgb = self.decode_color(state, beta)
         return Result(rgb, beta, exposure, color)
 
     def predict(self, hvi, stem, beta, low):
