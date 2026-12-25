@@ -52,16 +52,18 @@ class AdaptiveCoordinateCIDNet(AFBackbone):
         color = original[:, :2] * (self.radius(light) / self.radius(peak))
         return torch.cat((color, light), 1)
 
-    def decode_color(self, state, beta, *, inverse_saturation=None):
-        if self.beta_mode == 'max':
+    def decode_color(self, state, beta, *, inverse_saturation=None, apply_gates=True):
+        """Disable evaluation-only gains when decoding intermediate observations."""
+        if self.beta_mode == 'max' and apply_gates:
             return self.trans.PHVIT(state)
         light = state[:, 2:].clamp(0, 1)
         color = state[:, :2].clamp(-1, 1) / self.radius(light)
-        ray = self.rgb_ray(color, inverse_saturation=inverse_saturation)
-        rgb = (light * ray / self.ray_scale(ray, beta).clamp_min(1e-6)).clamp(0, 1)
-        return rgb * self.trans.alpha if self.trans.gated2 else rgb
+        ray = self.rgb_ray(color, inverse_saturation=inverse_saturation, apply_gates=apply_gates)
+        scale = 1. if self.beta_mode == 'max' else self.ray_scale(ray, beta).clamp_min(1e-6)
+        rgb = (light * ray / scale).clamp(0, 1)
+        return rgb * self.trans.alpha if apply_gates and self.trans.gated2 else rgb
 
-    def rgb_ray(self, color, *, inverse_saturation=None):
+    def rgb_ray(self, color, *, inverse_saturation=None, apply_gates=True):
         color = color.clamp(-1, 1)
         x, y = color.split(1, 1)
         if color.dtype in (torch.float16, torch.bfloat16):
@@ -75,7 +77,7 @@ class AdaptiveCoordinateCIDNet(AFBackbone):
         if inverse_saturation is not None:
             # Apply the evaluation gate in the original saturation coordinate.
             saturation = inverse_saturation(saturation)
-        if self.trans.gated:
+        if apply_gates and self.trans.gated:
             saturation = saturation * self.trans.alpha_s
         phase = (hue6 + color.new_tensor([5, 3, 1])[None, :, None, None]).remainder(6)
         return 1 - saturation.clamp(max=1) * torch.minimum(phase, 4 - phase).clamp(0, 1)
