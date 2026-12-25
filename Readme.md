@@ -22,6 +22,8 @@ Previous Version: [You Only Need One Color Space: An Efficient Network for Low-l
 
 当前 LOLv1、LOLv2-Real、LOLv2-Syn 使用各自的裁剪、损失权重和评测协议。[当前训练与评测配置](experiments/README.md#当前-lol-训练与评测配置)
 
+**BG Unified** 对比二阶亮度、MaxRGB 加粗细校正与完整方案，另提供无校正基线和关闭 HV 换算的对照。[五组消融及训练说明](experiments/README-bg-unified.md) · [一键启动](experiments/run_bg_unified.sh)
+
 **BC** 将 AY 自适应亮度坐标、亮度引导的频带跳连和保持亮度的色度解码整合到一个模型。[训练与消融](experiments/README-bc.md)
 
 **BF 与 BG** 分别用逐图亮度方向传递颜色细节、用互补像素观测指导空间传播与跳连融合。[训练、观测与消融](experiments/README-bf-bg.md) · [BG 的 SID 训练与黑图修复](experiments/README-bf-bg.md#bg-的-sid-训练与黑图修复)

@@ -169,10 +169,15 @@ def paired_metrics(model, pairs, device, lpips_net, alpha, gt_mean, predict):
     return {key: value / len(pairs) for key, value in totals.items()}
 
 
-def load_model(path, model, variant):
+def read_checkpoint(path, variant):
     checkpoint = torch.load(path, map_location='cpu')
     if checkpoint['variant'] != variant:
         raise ValueError(f"Expected {variant}, found {checkpoint['variant']} in {path}")
+    return checkpoint
+
+
+def load_model(path, model, variant):
+    checkpoint = read_checkpoint(path, variant)
     model.load_state_dict(checkpoint['model'])
     return checkpoint
 
@@ -185,7 +190,7 @@ def save_checkpoint(state, path):
 
 def main(variant, model_class, backward, add_options=None, *, configure=None,
          resume_keys=(), train_dataset=None, evaluation_predictor=None, init_variant=None, prepare_train=None,
-         before_epoch=None, after_epoch=None, setup_run=None):
+         before_epoch=None, after_epoch=None, setup_run=None, model_keys=()):
     parser = argparse.ArgumentParser(description=f'HVI experiment {variant}')
     parser.add_argument('command', choices=['train', 'eval'])
     parser.add_argument('--train-dir', type=Path)
@@ -243,7 +248,21 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
     random.seed(args.seed)
     torch.manual_seed(args.seed)
     device = torch.device(args.device)
-    model = model_class().to(device)
+    # Structural ablations may omit entire heads. Recover their constructor
+    # arguments before strict loading, even when two groups have identical keys.
+    checkpoint = read_checkpoint(args.checkpoint, variant) if args.command == 'eval' else None
+    model_kwargs = {}
+    for key in model_keys:
+        value = getattr(args, key)
+        if checkpoint is not None:
+            saved = checkpoint['config'][key]
+            if value is not None and value != saved:
+                parser.error(f'checkpoint uses {key}={saved}, requested {value}')
+            value = saved
+        if value is None:
+            parser.error(f"train needs --{key.replace('_', '-')}")
+        model_kwargs[key] = value
+    model = model_class(**model_kwargs).to(device)
     print(f'{variant}: {sum(p.numel() for p in model.parameters()):,} parameters', flush=True)
     validation = Pairs(args.val_dir) if args.val_dir else None
     lpips_net = None
@@ -251,7 +270,7 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
         import lpips
         lpips_net = lpips.LPIPS(net='alex').to(device).eval()
     if args.command == 'eval':
-        checkpoint = load_model(args.checkpoint, model, variant)
+        model.load_state_dict(checkpoint['model'])
         if configure:
             configure(model, checkpoint["config"])
         if setup_run:
@@ -295,7 +314,7 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
     if args.resume:
         state = load_model(latest, model, variant)
         old_config = {'eval_protocol': 'plain', 'gt_mean': False, **LOSS_DEFAULTS, **state['config']}
-        for key in ('eval_protocol', 'gt_mean', *resume_keys, 'epochs', 'train_dir', 'crop', 'batch_size', *LOSS_DEFAULTS, 'alpha', 'val_dir',
+        for key in ('eval_protocol', 'gt_mean', *model_keys, *resume_keys, 'epochs', 'train_dir', 'crop', 'batch_size', *LOSS_DEFAULTS, 'alpha', 'val_dir',
                     'seed', 'lr', 'noise_std', 'bands', 'band_mode', 'band_weight',
                     'consistency_weight', 'disable_projection', 'chroma_weight', 'hard_weight', 'hard_fraction'):
             if config.get(key) != old_config.get(key):
