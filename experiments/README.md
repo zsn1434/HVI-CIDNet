@@ -26,6 +26,8 @@
 
 **BG 亮度先验**先比较 Hue 的三种注入方式，再固定一种方式补跑 Gray、Adapt 和 Boundary。[两批六组训练与评测](README-bg-light-prior.md) · [启动脚本](run_bg_light_prior.sh)
 
+**BG Hue** 复用颜色先验引导 I₂ 入口和粗细校正，并与仅移除原始 HVI 直连的 `i2_no_obs` 及 `i2_additive` 基线对照。[实验设计与训练](README-bg-hue.md) · [启动脚本](run_bg_hue.sh)
+
 **BG 局部亮度校正**保留逐图亮度坐标和粗校正，将 I_LCA6 的跨分支输出用于块内亮度分配。新模型不含双观测和亲和度分支。[训练、消融与逐图诊断](README-bg-local.md)
 
 **BG Local 曝光与颜色协同恢复**对照反调和平均与固定输入方向，在六个交互位置读取颜色变化并引导双向注意力。[训练、消融与诊断](README-bg-direction.md) · [启动器](run_bg_direction.py)
