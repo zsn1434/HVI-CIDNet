@@ -1,8 +1,40 @@
-# BG 亮度先验 · 两批六组实验
+# BG 亮度先验 · I₂ 与 Hue 残差实验
+
+## 单独运行 `i2_hue_residual`
+
+本组验证一个问题。保留 I₂ 对三个通道的亮度建模后，Hue 特征能否进一步改善恢复？模型从零训练，参数量与 `hue_residual` 相同，均为 2,264,828。无需先跑下面的两批实验。
+
+- 用 `I₂ = sqrt(0.299 R² + 0.587 G² + 0.114 B²)` 构建亮度。HVI 编码按 I₂ 调整 HV 半径并保留色相，RGB 逆变换按同一坐标还原通道尺度。主干残差与粗细校正共享这份低光 HVI。
+- 由低光 RGB 提取 8 通道 Hue 特征，与 I₂ 经过首层卷积得到的 36 通道特征拼接，经两层 1×1 卷积和中间的 SiLU 预测补偿量，再加回亮度特征。补偿末层零初始化，同种子下初始输出与 `i2_base` 一致。
+- 保留原有 LCA、加性粗细校正、重建损失采用的参考 HVI，以及权重为 0.01 的 Hue 相对明暗辅助监督。推理只需低光 RGB。
+
+在仓库根目录运行。默认数据目录包含 `Train`、`Val`、`Test`，各自包含 `Low/Normal` 或 `low/high`。独立验证集在其他位置时设置 `BG_VAL`。若只有训练集和测试集，先从训练集留出验证对，避免用测试集挑选轮次。
+
+```bash
+RUN=experiments/run_bg_light_prior.sh
+DATA=/data/LOLv2/Real_captured
+OUT=./results/light_prior
+export BG_SEED=1140625143
+
+bash "$RUN" train real "$DATA" "$OUT" i2_hue_residual --eval-every 1 --lpips
+# 中断续训时将 train 改为 resume，并保持相同的训练配置。
+bash "$RUN" eval real "$DATA" "$OUT" i2_hue_residual --lpips
+```
+
+第二个 Real 种子设为 `BG_SEED=2009891128`。换用 LOLv1 或 LOLv2-Synthetic 时，修改数据根目录，将 `real` 换成 `v1` 或 `syn`，去掉 `--eval-every 1` 即可每 10 轮验证。LOLv1 的训练目录若名为 `our485`，用 `BG_TRAIN` 指向实际训练子集。
+
+| 同设置对照组 | 亮度坐标 | Hue 残差 | 与新组对比可检验的问题 |
+|---|---|---|---|
+| `hue_residual` | MaxRGB | 有 | 将完整亮度坐标换成 I₂ 是否有收益 |
+| `i2_base` | I₂ | 无 | Hue 残差与辅助监督合起来是否有额外收益 |
+
+只看 Hue 残差本身的作用时，在独立输出目录运行 `i2_hue_residual --prior-weight 0`，再与 `i2_base` 对比。新组独立保存，原有 `stage1`、`stage2_*` 和 `controls` 的组别保持不变。
+
+## 原有两批六组实验
 
 第一批固定 Hue，比三种 I 分支注入方式。第二批选第一批验证集上合适的方式，补跑 Gray、Adapt 和 Boundary。沿用第一批同一方式的 Hue 结果，不加载 Hue 权重。**每个新组都从零训练，六组无需 Response 权重、离线建库或额外数据。**
 
-沿用 [BG Relation](README-bg-relation.md) 的 `max_additive`、原始跳连和加性粗细校正。所有先验组都保留 MaxRGB 定义的原始 HVI、HV 输入、残差基准和逆变换，只改 I 分支入口。粗头仍校正 I 和 HV，细头只校正 HV，`I_LCA5` 仍旁路。不加双观测和关系投票。
+这两批沿用 [BG Relation](README-bg-relation.md) 的 `max_additive`、原始跳连和加性粗细校正。保留 MaxRGB 定义的原始 HVI、HV 输入、残差基准和逆变换，只改 I 分支入口。粗头仍校正 I 和 HV，细头只校正 HV，`I_LCA5` 仍旁路。不加双观测和关系投票。
 
 ## 先跑第一批
 
@@ -76,7 +108,7 @@ bash "$RUN" train real "$DATA" "$OUT" gray_replace --lpips
 ```
 
 - 可直接指定任意 `{hue,gray,adapt,boundary}_{replace,concat,residual}`。两批默认各跑三组，全部 12 个组合都支持单跑。已存在的训练目录不会被覆盖。批次中断时，先续训中断组，再按组名单独启动尚未运行的组。
-- `controls` 可选跑 `max_base`、`y_base`、`i2_base`，分别与 `bg_relation` 中的 `max_additive`、`y_additive`、`i2_additive` 使用同一模型定义。Y 和 I₂ 基线会切换完整色彩坐标，先验组只干预 I 入口。已有相同配置基线时无须重跑。这三项不计入六组。
+- `controls` 可选跑 `max_base`、`y_base`、`i2_base`，分别与 `bg_relation` 中的 `max_additive`、`y_additive`、`i2_additive` 使用同一模型定义。Y 和 I₂ 基线会切换完整色彩坐标。已有相同配置基线时无须重跑。这三项不计入六组。
 - `real` 为全图 batch 1、1500 轮、LOLv2-Real 输出协议，沿用 VGG 重建配方。`v1` 为 crop 256、batch 8、1500 轮、GT-mean，评测优先读 `eval15`。`syn` 为全图 batch 1、500 轮。默认每 10 轮验证。首次使用 VGG 或 LPIPS 可能需要下载对应的公开权重。
 - `BG_PYTHON` 指定 Python，`BG_TRAIN`、`BG_VAL`、`BG_TEST` 覆盖路径。每组写入 `OUT/数据集/seed_种子/bg_light_prior/组名/`，包括 `config.json`、`metrics.jsonl`、`best.pt` 和 `latest.pt`。
 - 快速检查命令可用独立输出目录，在训练命令后追加 `--epochs 1 --eval-every 1 --perceptual-weight 0 --l1-weight 1 --workers 0`，去掉 `--lpips` 可避免下载评测权重。此配置只用于验证流程。

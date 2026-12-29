@@ -11,7 +11,12 @@ from experiments.bg_light_fixed import gray_map
 VARIANT = 'bg_light_prior'
 INJECTIONS = ('replace', 'concat', 'residual')
 BASELINES = {'max_base': 'max_additive', 'y_base': 'y_additive', 'i2_base': 'i2_additive'}
-GROUPS = (*BASELINES, *(f'{p}_{m}' for p in INPUT_CHANNELS for m in INJECTIONS))
+PRIOR_GROUPS = {
+    f'{kind}_{method}': ('max_additive', kind, method)
+    for kind in INPUT_CHANNELS for method in INJECTIONS
+}
+PRIOR_GROUPS['i2_hue_residual'] = ('i2_additive', 'hue', 'residual')
+GROUPS = (*BASELINES, *PRIOR_GROUPS)
 
 
 class GrayPairs(runner.Pairs):
@@ -27,18 +32,21 @@ def train_pairs(args):
 
 
 class LightPriorCIDNet(bg_relation.RelationCIDNet):
-    """Keep MaxRGB in HVI, the coarse/fine inputs and the inverse transform for every prior."""
+    """Use one coordinate for HVI, both correction heads and the inverse transform."""
     def __init__(self, group):
         if group not in GROUPS:
             raise ValueError(f'Unknown {VARIANT} group: {group}')
-        super().__init__(BASELINES.get(group, 'max_additive'))
+        if group in BASELINES:
+            base, kind, injection = BASELINES[group], None, None
+        else:
+            base, kind, injection = PRIOR_GROUPS[group]
+        super().__init__(base)
         self.group = group
         self.prior = None
-        self.injection = None
-        if group in BASELINES:
+        self.injection = injection
+        if kind is None:
             return
 
-        kind, self.injection = group.split('_')
         self.prior = LightPrior(kind)
         original = self.IE_block0[1]
         width = original.out_channels
@@ -75,17 +83,17 @@ class LightPriorCIDNet(bg_relation.RelationCIDNet):
         if self.prior is None:
             return super().input_features(rgb), None
         hvi = self.encode_color(rgb, None)
-        peak = hvi[:, 2:]
+        intensity = hvi[:, 2:]
         features = self.prior(rgb, gray)
         if self.injection == 'replace':
-            delta = self.fusion(torch.cat((peak, features), 1))
+            delta = self.fusion(torch.cat((intensity, features), 1))
             # Predict a bounded relative correction. A black input cannot be lit by a bias.
-            light = (peak * (1. + delta.tanh())).clamp(0., 1.)
+            light = (intensity * (1. + delta.tanh())).clamp(0., 1.)
             stem = self.encode_intensity_input(rgb, light)
         elif self.injection == 'concat':
-            stem = self.encode_intensity_input(rgb, torch.cat((peak, features), 1))
+            stem = self.encode_intensity_input(rgb, torch.cat((intensity, features), 1))
         else:
-            stem = self.encode_intensity_input(rgb, peak)
+            stem = self.encode_intensity_input(rgb, intensity)
             stem = stem + self.fusion(torch.cat((stem, features), 1))
         return (hvi, stem, None, rgb), features
 

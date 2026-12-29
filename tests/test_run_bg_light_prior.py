@@ -65,6 +65,14 @@ class LightPriorLauncherTest(unittest.TestCase):
                            '--hvi-weight': 1, '--perceptual-weight': 0.01}.items():
             self.assertEqual(option(cmd, key), str(value))
 
+    def test_i2_hue_has_its_own_run_with_the_same_hue_protocol(self):
+        for dataset in ('real', 'v1', 'syn'):
+            for action in ('train', 'resume', 'eval'):
+                with self.subTest(dataset=dataset, action=action):
+                    original, = self.launch(action, dataset, 'hue_residual')
+                    actual, = self.launch(action, dataset, 'i2_hue_residual')
+                    self.assertEqual(actual, [v.replace('hue_residual', 'i2_hue_residual') for v in original])
+
     def test_resume_and_eval_paths(self):
         train = self.launch('resume', 'syn', 'stage2_replace', BG_SEED='7', BG_TRAIN='train dir', BG_VAL='held out')
         test = self.launch('eval', 'syn', 'stage2_replace', '--lpips', BG_SEED='7', BG_TEST='test dir')

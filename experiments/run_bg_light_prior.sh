@@ -6,7 +6,7 @@ usage() {
   echo "  stage1           hue_replace, hue_concat, hue_residual"
   echo "  stage2_METHOD    gray_METHOD, adapt_METHOD, boundary_METHOD (reuse hue_METHOD from stage1)"
   echo "  controls         max_base, y_base, i2_base"
-  echo "  Single group     a control or PRIOR_METHOD"
+  echo "  Single group     i2_hue_residual, a control or PRIOR_METHOD"
   echo "  PRIOR: hue, gray, adapt, boundary    METHOD: replace, concat, residual"
   echo "Optional environment: BG_SEED, BG_PYTHON, BG_TRAIN, BG_VAL, BG_TEST"
 }
@@ -26,7 +26,7 @@ case "$selection" in
     method=${selection#stage2_}
     groups=("gray_$method" "adapt_$method" "boundary_$method") ;;
   controls) groups=(max_base y_base i2_base) ;;
-  max_base|y_base|i2_base) groups=("$selection") ;;
+  max_base|y_base|i2_base|i2_hue_residual) groups=("$selection") ;;
   *)
     if [[ ! $selection =~ ^(hue|gray|adapt|boundary)_(replace|concat|residual)$ ]]; then
       usage >&2; exit 2

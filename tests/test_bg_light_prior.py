@@ -79,17 +79,40 @@ class LightPriorTest(unittest.TestCase):
             self.assertEqual(set(reference.state_dict()), set(model.state_dict()))
             torch.testing.assert_close(model(self.low), reference(self.low), rtol=0, atol=0)
 
-    def test_all_combinations_start_at_max_and_learn_from_rgb(self):
+    @torch.no_grad()
+    def test_i2_hue_changes_coordinate_but_preserves_hue_features(self):
         torch.manual_seed(21)
-        baseline = bg.LightPriorCIDNet('max_base')
-        with torch.no_grad():
-            original, stem, _, _ = baseline.input_features(self.low)
-            expected = baseline(self.low)
-        self.assertEqual(len(bg.GROUPS), 15)
+        original = bg.LightPriorCIDNet('hue_residual')
+        torch.manual_seed(21)
+        model = bg.LightPriorCIDNet('i2_hue_residual')
+        (hvi_max, _, _, _), hue_max = original.with_prior(self.low)
+        (hvi, _, _, _), hue = model.with_prior(self.low)
+        self.assertEqual(model.injection, 'residual')
+        torch.testing.assert_close(hue, hue_max, rtol=0, atol=0)
+        r, g, b = self.low.split(1, dim=1)
+        i2 = (.299 * r.square() + .587 * g.square() + .114 * b.square()).sqrt()
+        peak = self.low.amax(dim=1, keepdim=True)
+        torch.testing.assert_close(hvi_max[:, 2:], peak)
+        torch.testing.assert_close(hvi[:, 2:], i2)
+        ratio = model.radius(i2) / model.radius(peak)
+        torch.testing.assert_close(hvi[:, :2], hvi_max[:, :2] * ratio)
+        torch.testing.assert_close(model.decode_color(hvi, None), self.low, atol=1e-6, rtol=0)
+
+    def test_all_combinations_start_at_their_base_and_learn_from_rgb(self):
+        references = {}
+        for base in ('max_base', 'i2_base'):
+            torch.manual_seed(21)
+            baseline = bg.LightPriorCIDNet(base)
+            with torch.no_grad():
+                original, stem, _, _ = baseline.input_features(self.low)
+                references[base] = original, stem, baseline(self.low)
+        self.assertEqual(len(bg.GROUPS), 16)
         for group in bg.GROUPS:
             if group in bg.BASELINES:
                 continue
             with self.subTest(group=group):
+                base = 'i2_base' if group == 'i2_hue_residual' else 'max_base'
+                original, stem, expected = references[base]
                 torch.manual_seed(21)
                 net = bg.LightPriorCIDNet(group)
                 with torch.no_grad():
@@ -119,13 +142,13 @@ class LightPriorTest(unittest.TestCase):
                 self.assertFalse(net.epoch_stats)
 
     def test_only_hue_and_boundary_use_training_labels(self):
-        for kind in ('hue', 'boundary', 'adapt', 'gray'):
-            model = bg.LightPriorCIDNet(kind + '_residual')
+        for group in ('hue_residual', 'i2_hue_residual', 'boundary_residual', 'adapt_residual', 'gray_residual'):
+            model = bg.LightPriorCIDNet(group)
             args = SimpleNamespace(prior_weight=.01)
             loss = bg.backward(model, self.low, self.gt, reconstruction, args)
             self.assertTrue(torch.isfinite(loss))
             stats = bg.after_epoch(model, args, 1)
-            if kind in ('hue', 'boundary'):
+            if group in ('hue_residual', 'i2_hue_residual', 'boundary_residual'):
                 self.assertGreater(stats['prior_loss'], 0.)
                 self.assertGreater(model.prior.readout.weight.grad.abs().sum().item(), 0.)
                 # Inference on a low image has no target or auxiliary readout.
