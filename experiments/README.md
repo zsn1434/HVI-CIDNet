@@ -30,6 +30,8 @@
 
 **BG Dual Structure V4** 在 i2_no_obs 上同时调整 I₂ 入口和 I、HV 双分支首层特征，保留原有粗细校正。[全量版说明及训练命令](README-bg-dual-structure.md) · [启动脚本](run_bg_dual_structure.sh)
 
+**BG V4 色度校正** 在 V4 的细校正阶段比较本地曝光引导的 `own` 和同图较亮区域检索的 `A_max`。两版都保留 I₂ 主干。[设计与训练命令](README-bg-v4-chroma.md) · [启动脚本](run_bg_v4_chroma.sh)
+
 **BG 局部亮度校正**保留逐图亮度坐标和粗校正，将 I_LCA6 的跨分支输出用于块内亮度分配。新模型不含双观测和亲和度分支。[训练、消融与逐图诊断](README-bg-local.md)
 
 **BG Local 曝光与颜色协同恢复**对照反调和平均与固定输入方向，在六个交互位置读取颜色变化并引导双向注意力。[训练、消融与诊断](README-bg-direction.md) · [启动器](run_bg_direction.py)
