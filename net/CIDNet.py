@@ -12,8 +12,11 @@ class CIDNet(nn.Module, PyTorchModelHubMixin):
                  norm=False
         ):
         super(CIDNet, self).__init__()
-        
-        
+        self._build_backbone(channels, heads, norm)
+        self.trans = RGB_HVI()
+
+    def _build_backbone(self, channels, heads, norm):
+        """Build the default body separately from the shared HVI transform."""
         [ch1, ch2, ch3, ch4] = channels
         [head1, head2, head3, head4] = heads
         
@@ -65,9 +68,7 @@ class CIDNet(nn.Module, PyTorchModelHubMixin):
         self.I_LCA4 = I_LCA(ch4, head4)
         self.I_LCA5 = I_LCA(ch3, head3)
         self.I_LCA6 = I_LCA(ch2, head2)
-        
-        self.trans = RGB_HVI()
-        
+
     def encode_intensity_input(self, rgb, intensity):
         return self.IE_block0(intensity)
 
