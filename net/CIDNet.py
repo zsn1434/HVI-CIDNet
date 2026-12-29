@@ -128,9 +128,9 @@ class CIDNet(nn.Module, PyTorchModelHubMixin):
         return self.decode_quarter(hv_2, i_enc2, hvi, context, auxiliary,
                                    (i_jump0, hv_jump0, v_jump1, hv_jump1))
 
-    def half_encoder(self, hvi, i_enc0, *, modulate=None):
+    def half_encoder(self, hvi, i_enc0, *, modulate=None, hv_stem=None):
         i_enc1 = self.IE_block1(i_enc0)
-        hv_0 = self.HVE_block0(hvi)
+        hv_0 = self.HVE_block0(hvi) if hv_stem is None else hv_stem
         hv_1 = self.HVE_block1(hv_0)
 
         i_enc2 = self.I_LCA1(i_enc1, hv_1)

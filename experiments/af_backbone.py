@@ -29,8 +29,9 @@ class AFBackbone(WideResidualCIDNet):
         # AF-wide's I_LCA5 output is bypassed. AU explicitly reconnects it.
         return self.HV_LCA5(hv, light), light
 
-    def encode_stages(self, hvi, stem, *, skip_guide=None, quarter_exchange=None, modulate=None):
-        hv0, hv, light = self.half_encoder(hvi, stem, modulate=modulate)
+    def encode_stages(self, hvi, stem, *, skip_guide=None, quarter_exchange=None, modulate=None,
+                      hv_stem=None):
+        hv0, hv, light = self.half_encoder(hvi, stem, modulate=modulate, hv_stem=hv_stem)
         hv, light, half_skip = self.half_to_quarter(hv, light, skip_guide)
         exchange = self.quarter_encoder if quarter_exchange is None else quarter_exchange
         before_exchange = light
