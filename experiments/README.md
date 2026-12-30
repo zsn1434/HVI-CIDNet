@@ -2,6 +2,8 @@
 
 从仓库根目录使用 `python -m experiments.<方案> train` 训练，使用同一模块的 `eval` 评测。每个方案文件都定义了自己的改动。公共训练器在 `experiments/runner.py`。基线沿用原 CIDNet 的解码连线。P 单独检验将 I_LCA5 输出接回主路径的作用。
 
+**I₂ + Hue 五组重建实验** 在 `i2_hue_residual` 上比较多尺度曝光、分频色度、双边网格、渐进解码和曝光色度联合训练。[改动与训练命令](README-bg-hue-reconstruction.md) · [启动脚本](run_bg_hue_reconstruction.sh)
+
 **V4 四组训练实验** 比较 HV 交错采样、场景校色、二者联合和 HV 高频辅助注意力。[改动与训练命令](README-bg-v4-routes.md) · [启动脚本](run_bg_v4_routes.sh)
 
 **BG Unified** 对比二阶亮度、MaxRGB 加粗细校正与完整方案，另提供无校正基线和关闭 HV 换算的对照。[五组消融及训练说明](README-bg-unified.md) · [一键启动](run_bg_unified.sh)
