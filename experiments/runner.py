@@ -29,7 +29,8 @@ def image_index(folder):
     images = {}
     for path in sorted(folder.iterdir()):
         if path.suffix.lower() in {'.png', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff'}:
-            key = re.sub(r'^(low|normal|high)[_-]?(?=\d)', '', path.stem.lower())
+            # Synthetic pairs also use lowrXXXXXXXXt / normalrXXXXXXXXt.
+            key = re.sub(r'^(low|normal|high)[_-]?(?=\d|r[0-9a-f]{8}t$)', '', path.stem.lower())
             if key in images:
                 raise ValueError(f'Duplicate pair identifier {key} in {folder}')
             images[key] = path

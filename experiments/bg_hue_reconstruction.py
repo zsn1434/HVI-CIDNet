@@ -18,11 +18,30 @@ GROUPS = ('multiscale_exposure', 'frequency_chroma', 'bilateral_mapping',
           'progressive_decoder', 'exposure_chroma')
 
 
-class ReconstructionCIDNet(bg_light_prior.LightPriorCIDNet):
+class HueBaseCIDNet(bg_light_prior.LightPriorCIDNet):
+    """I2 + Hue stem and the original additive heads, shared by both experiment families."""
+
+    def __init__(self):
+        super().__init__(BASE)
+
+    def initialize_from_hue(self, path):
+        ck = torch.load(path, map_location='cpu', weights_only=True)
+        group = ck.get('config', {}).get('group', ck.get('group'))
+        if (ck.get('variant') != bg_light_prior.VARIANT or group != BASE
+                or ck.get('group', group) != group):
+            raise ValueError('Expected a bg_light_prior / i2_hue_residual checkpoint')
+        # Reject missing, extra, or incompatible source tensors even if module
+        # names happen to coincide with the new experiment.
+        source = bg_light_prior.LightPriorCIDNet(BASE)
+        source.load_state_dict(ck['model'], strict=True)
+        self.load_state_dict(source.state_dict(), strict=False)
+
+
+class ReconstructionCIDNet(HueBaseCIDNet):
     def __init__(self, group):
         if group not in GROUPS:
             raise ValueError(f'Unknown {VARIANT} group: {group}')
-        super().__init__(BASE)
+        super().__init__()
         self.group = group
         # Keep the same initial weights in each single arm and the combined group.
         self.exposure = self.chroma = self.mapping = self.progressive = None
@@ -39,18 +58,6 @@ class ReconstructionCIDNet(bg_light_prior.LightPriorCIDNet):
                 ReconstructionStage(72, 64),
                 ReconstructionStage(36, 40),
             ])
-
-    def initialize_from_hue(self, path):
-        ck = torch.load(path, map_location='cpu', weights_only=True)
-        group = ck.get('config', {}).get('group', ck.get('group'))
-        if (ck.get('variant') != bg_light_prior.VARIANT or group != BASE
-                or ck.get('group', group) != group):
-            raise ValueError('Expected a bg_light_prior / i2_hue_residual checkpoint')
-        # Reject missing, extra, or incompatible source tensors even if module
-        # names happen to coincide with the new experiment.
-        source = bg_light_prior.LightPriorCIDNet(BASE)
-        source.load_state_dict(ck['model'], strict=True)
-        self.load_state_dict(source.state_dict(), strict=False)
 
     def decoder_pyramid(self, hvi, stem):
         """Expose the post-exchange tensors without hooks or duplicate LCA passes."""
@@ -101,8 +108,8 @@ class ReconstructionCIDNet(bg_light_prior.LightPriorCIDNet):
         return Result(self.decode_color(state, beta), beta, None, None)
 
 
-def options(parser):
-    parser.add_argument('--group', choices=GROUPS, help='Required for train. Inferred at eval.')
+def options(parser, groups=GROUPS):
+    parser.add_argument('--group', choices=groups, help='Required for train. Inferred at eval.')
     parser.add_argument('--prior-weight', type=float, default=.01,
                         help='Original Hue relative contrast loss weight')
     parser.add_argument('--init-i2-hue', type=Path, help='Warm start from bg_light_prior / i2_hue_residual')

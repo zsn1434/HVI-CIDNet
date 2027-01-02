@@ -1,12 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-groups=(multiscale_exposure frequency_chroma bilateral_mapping progressive_decoder exposure_chroma)
+# Both families share data splits, protocols and resume logic, but never output paths.
+if [[ ${1:-} == --fine ]]; then
+  shift
+  variant=bg_hue_fine
+  groups=(split bilateral selective)
+else
+  variant=bg_hue_reconstruction
+  groups=(multiscale_exposure frequency_chroma bilateral_mapping progressive_decoder exposure_chroma)
+fi
 
 usage() {
-  echo "Usage: bash experiments/run_bg_hue_reconstruction.sh {train|resume|eval} {real|v1|syn} DATA OUT {all|GROUP} [options]"
+  echo "Usage: bash experiments/run_$variant.sh {train|resume|eval} {real|v1|syn} DATA OUT {all|GROUP} [options]"
   echo "Groups: ${groups[*]}. The alias lolv1 uses the v1 output directory."
   echo "New runs only: --init-i2-hue PATH (i2_hue_residual) or --init PATH (original CIDNet)."
+  if [[ $variant == bg_hue_fine ]]; then
+    echo "Optional: --calibration-only with --init-i2-hue on a new run, --readout {original|fixed075|learned} at eval."
+  fi
   echo "resume all resumes existing groups. Repeat any warm start for the groups yet to start."
   echo "Optional environment: BG_SEED, BG_PYTHON, BG_TRAIN, BG_VAL, BG_TEST, DRY_RUN=1"
 }
@@ -93,7 +104,7 @@ if [[ $action != eval ]]; then
 fi
 
 for group in "${groups[@]}"; do
-  run="$out/$dataset/seed_$seed/bg_hue_reconstruction/$group"
+  run="$out/$dataset/seed_$seed/$variant/$group"
   echo "[$action] $run" >&2
   if [[ $action == eval ]]; then
     checkpoint="$run/best.pt"
@@ -114,7 +125,7 @@ for group in "${groups[@]}"; do
       args+=("${warm[@]}")
     fi
   fi
-  cmd=("${BG_PYTHON:-python}" -m experiments.bg_hue_reconstruction "${args[@]}"
+  cmd=("${BG_PYTHON:-python}" -m "experiments.$variant" "${args[@]}"
        --group "$group" --seed "$seed" "${protocol[@]}" "${extra[@]}")
   if [[ ${DRY_RUN:-0} == 1 ]]; then
     printf '%q ' "${cmd[@]}"
