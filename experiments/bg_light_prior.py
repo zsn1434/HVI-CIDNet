@@ -101,10 +101,7 @@ class LightPriorCIDNet(bg_relation.RelationCIDNet):
         return self.with_prior(rgb)[0]
 
 
-def backward(model, low, *args):
-    *gray, target, objective, options = args
-    inputs, features = model.with_prior(low, *gray)
-    output = model.enhance(*inputs)
+def training_loss(model, low, features, output, target, objective, options):
     loss = sum(objective(model, output, target))
     if options.prior_weight and model.prior is not None and model.prior.readout is not None:
         aux = model.prior.auxiliary_loss(features, low, target)
@@ -112,6 +109,14 @@ def backward(model, low, *args):
         bg_relation.accumulate(model.epoch_stats, {
             'prior': torch.stack((aux.detach() * low.size(0), aux.new_tensor(low.size(0))))
         })
+    return loss
+
+
+def backward(model, low, *args):
+    *gray, target, objective, options = args
+    inputs, features = model.with_prior(low, *gray)
+    output = model.enhance(*inputs)
+    loss = training_loss(model, low, features, output, target, objective, options)
     loss.backward()
     return loss.detach()
 

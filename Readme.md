@@ -22,6 +22,8 @@ Previous Version: [You Only Need One Color Space: An Efficient Network for Low-l
 
 当前 LOLv1、LOLv2-Real、LOLv2-Syn 使用各自的裁剪、损失权重和评测协议。[当前训练与评测配置](experiments/README.md#当前-lol-训练与评测配置)
 
+**I₂ + Hue 三组色度方向实验** 在 `i2_hue_residual` 上独立测试颜色保护、方向分解和方向决策。[改动与训练命令](experiments/README-bg-hue-direction.md) · [启动脚本](experiments/run_bg_hue_direction.sh)
+
 **I₂ + Hue 五组重建实验** 在 `i2_hue_residual` 上比较多尺度曝光、分频色度、双边网格、渐进解码和曝光色度联合训练。[改动与训练命令](experiments/README-bg-hue-reconstruction.md) · [启动脚本](experiments/run_bg_hue_reconstruction.sh)
 
 **V4 四组训练实验** 比较 HV 交错采样、场景校色、二者联合和 HV 高频辅助注意力。[改动与训练命令](experiments/README-bg-v4-routes.md) · [启动脚本](experiments/run_bg_v4_routes.sh)

@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Both families share data splits, protocols and resume logic, but never output paths.
+# These families share data splits, protocols and resume logic, but never output paths.
 if [[ ${1:-} == --fine ]]; then
   shift
   variant=bg_hue_fine
   groups=(split bilateral selective)
+elif [[ ${1:-} == --direction ]]; then
+  shift
+  variant=bg_hue_direction
+  groups=(protect decompose decision)
 else
   variant=bg_hue_reconstruction
   groups=(multiscale_exposure frequency_chroma bilateral_mapping progressive_decoder exposure_chroma)
@@ -17,6 +21,8 @@ usage() {
   echo "New runs only: --init-i2-hue PATH (i2_hue_residual) or --init PATH (original CIDNet)."
   if [[ $variant == bg_hue_fine ]]; then
     echo "Optional: --calibration-only with --init-i2-hue on a new run, --readout {original|fixed075|learned} at eval."
+  elif [[ $variant == bg_hue_direction ]]; then
+    echo "Optional: --prior-weight FLOAT for all groups, --decision-weight FLOAT for decision."
   fi
   echo "resume all resumes existing groups. Repeat any warm start for the groups yet to start."
   echo "Optional environment: BG_SEED, BG_PYTHON, BG_TRAIN, BG_VAL, BG_TEST, DRY_RUN=1"
