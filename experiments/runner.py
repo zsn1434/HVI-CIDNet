@@ -334,6 +334,9 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
             json.dump({'variant': variant, **config}, stream, indent=2)
     for epoch in range(start + 1, args.epochs + 1):
         model.train()
+        if hasattr(train, 'set_epoch'):
+            # Let paired datasets rotate the companion view on restart as well.
+            train.set_epoch(epoch)
         if before_epoch:
             before_epoch(model, args, epoch)
         random.seed(args.seed + epoch)

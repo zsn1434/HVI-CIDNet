@@ -12,6 +12,21 @@ VARIANT = 'bg_hue_consistency'
 GROUPS = ('scene_b', 'consistent')
 
 
+@torch.no_grad()
+def protection_observations(model, low, coarse, detail, inward):
+    """Measure the two color alternatives in the same ungated I2 coordinate."""
+    light = coarse[:, 2:].float()
+
+    def candidate(d):
+        state = torch.cat((coarse[:, :2] + d, light), 1)
+        return model.decode_color(state, None, apply_gates=False).float()
+
+    first = model.decode_color(coarse, None, apply_gates=False).float()
+    full = candidate(detail)
+    keep = candidate(detail - expand(inward, detail.shape[-2:]))
+    return full, keep, evidence(low, first, full).trust
+
+
 class HueConsistencyCIDNet(shared.HueBaseCIDNet):
     def __init__(self, group):
         if group not in GROUPS:
@@ -41,17 +56,8 @@ class HueConsistencyCIDNet(shared.HueBaseCIDNet):
             return detail - .25 * expand(band, size)
 
         inward = split_directions(coarse, band).inward
-        with torch.no_grad():
-            light = coarse[:, 2:].float()
-            def candidate(d):
-                state = torch.cat((coarse[:, :2] + d, light), 1)
-                return self.decode_color(state, None, apply_gates=False).float()
-            first = self.decode_color(coarse, None, apply_gates=False).float()
-            full = candidate(detail)
-            keep = candidate(detail - expand(inward, size))
-            trust = evidence(low, first, full).trust
-
-        b, field = self.protection(low.detach().float(), light.detach(), full, keep, trust,
+        full, keep, trust = protection_observations(self, low, coarse, detail, inward)
+        b, field = self.protection(low.detach().float(), coarse[:, 2:].detach().float(), full, keep, trust,
                                    self.readout)
         self._record(b, field)
         if self.readout == 'scene' or not self.protection.spatial:

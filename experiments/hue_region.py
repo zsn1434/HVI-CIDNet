@@ -99,12 +99,15 @@ def change_cues(hvi, coarse, detail, band, radius):
 
 
 class SelectiveColor(nn.Module):
-    def __init__(self):
+    def __init__(self, outputs=1):
         super().__init__()
         self.local = nn.Sequential(nn.Conv2d(13, 32, 1), nn.SiLU(), ContextBlock(32))
         self.scene = nn.Sequential(nn.AdaptiveAvgPool2d(1), nn.Conv2d(32, 32, 1), nn.SiLU())
-        self.output = zero_output(32, 1)
+        self.output = zero_output(32, outputs)
+
+    def logits(self, hvi, coarse, detail, band, radius):
+        x = self.local(change_cues(hvi, coarse, detail, band, radius))
+        return self.output(x + self.scene(x))
 
     def forward(self, hvi, coarse, detail, band, radius):
-        x = self.local(change_cues(hvi, coarse, detail, band, radius))
-        return gain(self.output(x + self.scene(x))), None
+        return gain(self.logits(hvi, coarse, detail, band, radius)), None

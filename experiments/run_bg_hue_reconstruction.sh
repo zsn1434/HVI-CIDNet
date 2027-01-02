@@ -6,6 +6,10 @@ if [[ ${1:-} == --fine ]]; then
   shift
   variant=bg_hue_fine
   groups=(split bilateral selective)
+elif [[ ${1:-} == --refine ]]; then
+  shift
+  variant=bg_hue_refine
+  groups=(dual_chroma selective_direction exposure_consistency scene_selective)
 elif [[ ${1:-} == --consistency ]]; then
   shift
   variant=bg_hue_consistency
@@ -25,6 +29,9 @@ usage() {
   echo "New runs only: --init-i2-hue PATH (i2_hue_residual) or --init PATH (original CIDNet)."
   if [[ $variant == bg_hue_fine ]]; then
     echo "Optional: --calibration-only with --init-i2-hue on a new run, --readout {original|fixed075|learned} at eval."
+  elif [[ $variant == bg_hue_refine ]]; then
+    echo "all includes exposure_consistency on Real only. Explicit selection requires repeated training GTs."
+    echo "Optional: --exposure-weight FLOAT. Eval: --readout (see README for per-group options)."
   elif [[ $variant == bg_hue_consistency ]]; then
     echo "Optional: --calibration-only with --init-i2-hue on a new run. Eval: --readout {model|scene|no_margin|original|fixed075}."
   elif [[ $variant == bg_hue_direction ]]; then
@@ -42,6 +49,9 @@ case "$action" in train|resume|eval) ;; *) usage >&2; exit 2 ;; esac
 if [[ $selection != all ]]; then
   [[ $selection != *' '* && " ${groups[*]} " == *" $selection "* ]] || { usage >&2; exit 2; }
   groups=("$selection")
+elif [[ $variant == bg_hue_refine && $dataset != real ]]; then
+  echo "all on $dataset runs the three color groups. Select exposure_consistency explicitly for repeated GTs." >&2
+  groups=(dual_chroma selective_direction scene_selective)
 fi
 
 # Keep initialization separate so that a resumed serial run only uses it for fresh groups.
