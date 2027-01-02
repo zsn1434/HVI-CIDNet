@@ -2,6 +2,8 @@
 
 从仓库根目录使用 `python -m experiments.<方案> train` 训练，使用同一模块的 `eval` 评测。每个方案文件都定义了自己的改动。公共训练器在 `experiments/runner.py`。基线沿用原 CIDNet 的解码连线。P 单独检验将 I_LCA5 输出接回主路径的作用。
 
+**I₂ + Hue 两组曝光与颜色一致性实验** 对照场景保护和带曝光不确定性约束的局部保护再分配。[方法与训练命令](README-bg-hue-consistency.md) · [启动脚本](run_bg_hue_consistency.sh)
+
 **I₂ + Hue 三组色度方向实验** 在 `i2_hue_residual` 上独立测试颜色保护、方向分解和方向决策。[改动与训练命令](README-bg-hue-direction.md) · [启动脚本](run_bg_hue_direction.sh)
 
 **I₂ + Hue 五组重建实验** 在 `i2_hue_residual` 上比较多尺度曝光、分频色度、双边网格、渐进解码和曝光色度联合训练。[改动与训练命令](README-bg-hue-reconstruction.md) · [启动脚本](run_bg_hue_reconstruction.sh)

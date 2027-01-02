@@ -6,6 +6,10 @@ if [[ ${1:-} == --fine ]]; then
   shift
   variant=bg_hue_fine
   groups=(split bilateral selective)
+elif [[ ${1:-} == --consistency ]]; then
+  shift
+  variant=bg_hue_consistency
+  groups=(scene_b consistent)
 elif [[ ${1:-} == --direction ]]; then
   shift
   variant=bg_hue_direction
@@ -21,6 +25,8 @@ usage() {
   echo "New runs only: --init-i2-hue PATH (i2_hue_residual) or --init PATH (original CIDNet)."
   if [[ $variant == bg_hue_fine ]]; then
     echo "Optional: --calibration-only with --init-i2-hue on a new run, --readout {original|fixed075|learned} at eval."
+  elif [[ $variant == bg_hue_consistency ]]; then
+    echo "Optional: --calibration-only with --init-i2-hue on a new run. Eval: --readout {model|scene|no_margin|original|fixed075}."
   elif [[ $variant == bg_hue_direction ]]; then
     echo "Optional: --prior-weight FLOAT for all groups, --decision-weight FLOAT for decision."
   fi

@@ -307,7 +307,8 @@ def main(variant, model_class, backward, add_options=None, *, configure=None,
         del source
     if prepare_train and not args.resume:
         prepare_train(model, args)
-    objective = Objective(**loss_config).to(device)
+    # setup_run can disable inactive loss modules for a calibration-only run.
+    objective = Objective(**{k: config[k] for k in LOSS_DEFAULTS}).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-7)
     history = []
